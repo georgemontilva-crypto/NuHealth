@@ -21,10 +21,14 @@ export function createApp(database: Database, config: Config, serverId: string):
   const app = express();
   app.disable("x-powered-by");
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Frame-Options", "DENY");
+    // Detrás de un proxy con HTTPS (por ejemplo en la nube), el navegador debe usar siempre HTTPS.
+    if (req.headers["x-forwarded-proto"] === "https") {
+      res.setHeader("Strict-Transport-Security", "max-age=15552000");
+    }
     next();
   });
 

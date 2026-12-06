@@ -49,6 +49,8 @@ npm run build
 npm start
 ```
 
+`npm run build` compila la interfaz y el servidor en un solo paso.
+
 Abre <http://localhost:4400>. Desde otra computadora o un teléfono en la misma red, usa la dirección "En la red" que muestra PowerShell al arrancar.
 
 ### Pruebas y verificación
@@ -129,6 +131,24 @@ Planes disponibles en `--plan`: `consultorio`, `centro`, `clinica`.
 | Fecha del equipo atrasada varios días | Solo lectura hasta corregirla |
 
 El sistema nunca bloquea el acceso a los datos ya registrados ni los respaldos.
+
+## Desplegar en Railway (para demostraciones)
+
+Railway sirve para mostrar el sistema o probarlo desde cualquier lugar. No es la forma de uso de una clínica, que es local, así que no cargues ahí datos reales de pacientes.
+
+Al importar el repositorio, Railway crea dos servicios: `@nuhealth/server` y `@nuhealth/desktop`. Solo hace falta el primero, porque el servidor ya incluye la interfaz.
+
+1. **Borra `@nuhealth/desktop`:** abre ese servicio → Settings → baja hasta el final → Delete Service.
+2. **Agrega la base de datos:** botón Create → Database → PostgreSQL.
+3. **Conecta el servidor a la base:** abre `@nuhealth/server` → Variables → New Variable. Nombre `DATABASE_URL`, valor `${{Postgres.DATABASE_URL}}`.
+4. **Disco persistente (recomendado):** clic derecho sobre `@nuhealth/server` → Attach Volume → Mount path `/data`. Luego agrega otra variable: nombre `NUHEALTH_DATA_DIR`, valor `/data`. Ahí se guardan la clave y los archivos de respaldo.
+5. **Aplica los cambios:** botón Deploy.
+6. **Dirección pública:** `@nuhealth/server` → Settings → Networking → Generate Domain.
+7. **Configura la clínica de inmediato:** abre la dirección y crea el administrador. Hasta que exista, cualquiera que tenga la dirección puede crearlo.
+
+Sin `DATABASE_URL` el servidor usa la base embebida dentro del contenedor y los datos se pierden en cada despliegue.
+
+El archivo `apps/server/railway.json` le indica a Railway que vuelva a desplegar cuando cambie la interfaz o el código compartido, y que revise `/health` antes de dar por bueno un despliegue. Si un cambio en la interfaz no dispara un despliegue, en `@nuhealth/server` → Settings → Watch Paths deja `/apps/**` y `/packages/**`.
 
 ## App de escritorio
 
