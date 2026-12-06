@@ -1,0 +1,107 @@
+import {
+  bigserial,
+  boolean,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import type { DocType, Role, Sex } from "@nuhealth/shared";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+
+/** Datos de la clínica. Siempre hay una sola fila (id = 1). */
+export const clinic = pgTable("clinic", {
+  id: integer("id").primaryKey().default(1),
+  name: text("name").notNull(),
+  taxId: text("tax_id"),
+  phone: text("phone"),
+  address: text("address"),
+  country: text("country").notNull().default("VE"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  username: text("username").notNull().unique(),
+  fullName: text("full_name").notNull(),
+  role: text("role").$type<Role>().notNull(),
+  passwordHash: text("password_hash").notNull(),
+  active: boolean("active").notNull().default(true),
+  failedAttempts: integer("failed_attempts").notNull().default(0),
+  lockedUntil: ts("locked_until"),
+  lastLoginAt: ts("last_login_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId)],
+);
+
+/**
+ * Registro de auditoría. Solo permite agregar filas (un disparador en la base
+ * rechaza UPDATE y DELETE) y cada fila guarda el hash de la anterior.
+ */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    at: timestamp("at", { withTimezone: true, precision: 3 }).notNull(),
+    userId: uuid("user_id"),
+    username: text("username"),
+    action: text("action").notNull(),
+    entity: text("entity"),
+    entityId: text("entity_id"),
+    detail: jsonb("detail").$type<Record<string, unknown>>(),
+    prevHash: text("prev_hash").notNull(),
+    hash: text("hash").notNull(),
+  },
+  (t) => [index("audit_at_idx").on(t.at), index("audit_entity_idx").on(t.entity, t.entityId)],
+);
+
+export const patients = pgTable(
+  "patients",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    recordNumber: serial("record_number").notNull().unique(),
+    docType: text("doc_type").$type<DocType>().notNull(),
+    docNumber: text("doc_number"),
+    firstName: text("first_name").notNull(),
+    lastName: text("last_name").notNull(),
+    birthDate: date("birth_date"),
+    sex: text("sex").$type<Sex>(),
+    phone: text("phone"),
+    email: text("email"),
+    address: text("address"),
+    allergies: text("allergies"),
+    background: text("background"),
+    guardianName: text("guardian_name"),
+    guardianDoc: text("guardian_doc"),
+    active: boolean("active").notNull().default(true),
+    createdBy: uuid("created_by"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("patients_doc_uq").on(t.docType, t.docNumber),
+    index("patients_name_idx").on(t.lastName, t.firstName),
+    index("patients_created_idx").on(t.createdAt),
+  ],
+);

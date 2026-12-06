@@ -1,0 +1,213 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { CircleCheck, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+import { ROLE_LABELS, changePasswordInput, clinicInput } from "@nuhealth/shared";
+import PasswordInput from "../components/PasswordInput";
+import { Avatar, Badge, Button, Card, CardTitle, Field, Input, Notice, PageHeader, Segmented } from "../components/ui";
+import { endSession, errorMessage, getServerUrl, queryClient, useTRPC } from "../lib/api";
+import { initials } from "../lib/format";
+import { useCan, useSession } from "../lib/session";
+import { setTheme, useTheme, type Theme } from "../lib/theme";
+
+function Saved({ children }: { children: string }) {
+  return (
+    <p role="status" className="flex items-center gap-2 text-sm font-medium">
+      <CircleCheck className="size-4" /> {children}
+    </p>
+  );
+}
+
+function ClinicCard() {
+  const trpc = useTRPC();
+  const can = useCan();
+  const editable = can("clinic.manage");
+  const clinic = useQuery(trpc.clinic.get.queryOptions());
+  const [form, setForm] = useState({ name: "", taxId: "", phone: "", address: "" });
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (clinic.data) {
+      setForm({
+        name: clinic.data.name,
+        taxId: clinic.data.taxId ?? "",
+        phone: clinic.data.phone ?? "",
+        address: clinic.data.address ?? "",
+      });
+    }
+  }, [clinic.data]);
+
+  const save = useMutation(trpc.clinic.update.mutationOptions({ onSuccess: () => queryClient.invalidateQueries() }));
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => {
+    save.reset();
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = clinicInput.safeParse(form);
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Revisa los datos");
+      return;
+    }
+    setError(null);
+    save.mutate(parsed.data);
+  };
+
+  return (
+    <Card className="lg:col-span-7">
+      <CardTitle>Clínica</CardTitle>
+      <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
+        <Field label="Nombre" className="sm:col-span-2">
+          <Input value={form.name} onChange={set("name")} disabled={!editable} />
+        </Field>
+        <Field label="RIF">
+          <Input value={form.taxId} onChange={set("taxId")} disabled={!editable} placeholder="J-00000000-0" />
+        </Field>
+        <Field label="Teléfono">
+          <Input value={form.phone} onChange={set("phone")} disabled={!editable} inputMode="tel" />
+        </Field>
+        <Field label="Dirección" className="sm:col-span-2">
+          <Input value={form.address} onChange={set("address")} disabled={!editable} />
+        </Field>
+        {editable ? (
+          <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
+            <Button type="submit" loading={save.isPending}>
+              Guardar
+            </Button>
+            {save.isSuccess ? <Saved>Datos guardados</Saved> : null}
+            {error || save.isError ? <p className="text-sm font-medium">{error ?? errorMessage(save.error)}</p> : null}
+          </div>
+        ) : (
+          <p className="text-[13px] text-ink-3 sm:col-span-2">Solo el administrador puede cambiar estos datos.</p>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function PasswordCard() {
+  const trpc = useTRPC();
+  const [form, setForm] = useState({ current: "", next: "", confirm: "" });
+  const [error, setError] = useState<string | null>(null);
+  const change = useMutation(
+    trpc.auth.changePassword.mutationOptions({ onSuccess: () => setForm({ current: "", next: "", confirm: "" }) }),
+  );
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => {
+    change.reset();
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = changePasswordInput.safeParse(form);
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Revisa los datos");
+      return;
+    }
+    if (form.next !== form.confirm) {
+      setError("Las contraseñas nuevas no coinciden");
+      return;
+    }
+    setError(null);
+    change.mutate(parsed.data);
+  };
+
+  return (
+    <Card className="lg:col-span-7">
+      <CardTitle>Contraseña</CardTitle>
+      <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
+        <Field label="Contraseña actual" className="sm:col-span-2">
+          <PasswordInput value={form.current} onChange={set("current")} autoComplete="current-password" />
+        </Field>
+        <Field label="Nueva contraseña" hint="Mínimo 10 caracteres, con letras y números.">
+          <PasswordInput value={form.next} onChange={set("next")} autoComplete="new-password" />
+        </Field>
+        <Field label="Repite la nueva contraseña">
+          <PasswordInput value={form.confirm} onChange={set("confirm")} autoComplete="new-password" />
+        </Field>
+        <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
+          <Button type="submit" variant="secondary" loading={change.isPending}>
+            Cambiar contraseña
+          </Button>
+          {change.isSuccess ? <Saved>Contraseña actualizada</Saved> : null}
+        </div>
+        {error || change.isError ? (
+          <div className="sm:col-span-2">
+            <Notice>{error ?? errorMessage(change.error)}</Notice>
+          </div>
+        ) : null}
+      </form>
+    </Card>
+  );
+}
+
+export default function Settings() {
+  const trpc = useTRPC();
+  const me = useSession();
+  const { theme } = useTheme();
+  const status = useQuery(trpc.system.status.queryOptions());
+
+  const logout = useMutation(trpc.auth.logout.mutationOptions({ onSettled: endSession }));
+
+  return (
+    <>
+      <PageHeader title="Ajustes" />
+      <div className="grid gap-4 lg:grid-cols-12">
+        <Card className="lg:col-span-5">
+          <div className="flex items-center gap-4">
+            <Avatar text={initials(me.fullName)} size="lg" solid />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[19px] font-semibold tracking-[-0.02em]">{me.fullName}</p>
+              <p className="truncate text-sm text-ink-3">@{me.username}</p>
+            </div>
+            <Badge>{ROLE_LABELS[me.role]}</Badge>
+          </div>
+          <p className="mt-5 text-[13px] text-ink-3">La sesión se cierra sola tras {me.idleMinutes} minutos sin actividad.</p>
+          <Button variant="secondary" className="mt-4 w-full" onClick={() => logout.mutate()} loading={logout.isPending} icon={<LogOut className="size-[18px]" />}>
+            Cerrar sesión
+          </Button>
+        </Card>
+
+        <ClinicCard />
+
+        <div className="grid content-start gap-4 lg:col-span-5">
+          <Card>
+            <CardTitle>Apariencia</CardTitle>
+            <Segmented<Theme>
+              value={theme}
+              onChange={setTheme}
+              options={[
+                { value: "light", label: "Claro", icon: <Sun className="size-4" /> },
+                { value: "dark", label: "Oscuro", icon: <Moon className="size-4" /> },
+                { value: "system", label: "Sistema", icon: <Monitor className="size-4" /> },
+              ]}
+            />
+          </Card>
+          <Card>
+            <CardTitle>Servidor local</CardTitle>
+            <dl className="space-y-3.5 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-ink-2">Dirección</dt>
+                <dd className="truncate font-medium">{getServerUrl() || window.location.origin}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-ink-2">Base de datos</dt>
+                <dd>
+                  <Badge>{status.data?.engine === "postgres" ? "PostgreSQL" : "PostgreSQL embebido"}</Badge>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-ink-2">Versión</dt>
+                <dd>
+                  <Badge>{status.data?.version ?? "…"}</Badge>
+                </dd>
+              </div>
+            </dl>
+          </Card>
+        </div>
+
+        <PasswordCard />
+      </div>
+    </>
+  );
+}

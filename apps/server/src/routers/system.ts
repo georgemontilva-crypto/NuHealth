@@ -1,0 +1,55 @@
+import { TRPCError } from "@trpc/server";
+import { count, sql } from "drizzle-orm";
+import { APP_VERSION, setupInput } from "@nuhealth/shared";
+import { clinic, users } from "../db/schema";
+import { audit } from "../lib/audit";
+import { hashPassword } from "../lib/security";
+import { createSession } from "../lib/sessions";
+import { publicProcedure, router } from "../trpc";
+
+export const systemRouter = router({
+  /** Estado general: si ya existe un administrador y cómo se llama la clínica. */
+  status: publicProcedure.query(async ({ ctx }) => {
+    const [row] = await ctx.db.select({ n: count() }).from(users);
+    const [c] = await ctx.db.select({ name: clinic.name }).from(clinic).limit(1);
+    return {
+      initialized: (row?.n ?? 0) > 0,
+      clinicName: c?.name ?? null,
+      version: APP_VERSION,
+      engine: ctx.engine,
+    };
+  }),
+
+  /** Configuración inicial: crea la clínica y el primer administrador. Solo funciona una vez. */
+  setup: publicProcedure.input(setupInput).mutation(async ({ ctx, input }) => {
+    const passwordHash = await hashPassword(input.password);
+    return ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(727002)`);
+      const [row] = await tx.select({ n: count() }).from(users);
+      if ((row?.n ?? 0) > 0) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "El sistema ya fue configurado." });
+      }
+      await tx.insert(clinic).values({ id: 1, name: input.clinicName });
+      const [admin] = await tx
+        .insert(users)
+        .values({
+          username: input.username,
+          fullName: input.fullName,
+          role: "admin",
+          passwordHash,
+          lastLoginAt: new Date(),
+        })
+        .returning({ id: users.id, username: users.username });
+      if (!admin) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "No se pudo crear el administrador." });
+      await audit(tx, {
+        user: admin,
+        action: "system.setup",
+        entity: "clinic",
+        entityId: "1",
+        detail: { clinicName: input.clinicName },
+      });
+      const token = await createSession(tx, ctx.config, admin.id);
+      return { token };
+    });
+  }),
+});

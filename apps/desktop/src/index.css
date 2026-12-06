@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  Sistema de diseño NuHealth: blanco y negro, superficies redondeadas, sin sombras duras.
+  Todos los colores salen de estas variables; el modo oscuro solo las invierte.
+*/
+:root {
+  color-scheme: light;
+  --nh-canvas: #f2f2f4;
+  --nh-surface: #ffffff;
+  --nh-field: #f2f2f4;
+  --nh-ink: #0b0b0c;
+  --nh-ink-2: #515156;
+  --nh-ink-3: #6e6e73;
+  --nh-line: #e4e4e8;
+  --nh-invert: #0b0b0c;
+  --nh-on-invert: #ffffff;
+}
+
+.dark {
+  color-scheme: dark;
+  --nh-canvas: #000000;
+  --nh-surface: #161617;
+  --nh-field: #242427;
+  --nh-ink: #f5f5f7;
+  --nh-ink-2: #b9b9bf;
+  --nh-ink-3: #8e8e93;
+  --nh-line: #2c2c30;
+  --nh-invert: #f5f5f7;
+  --nh-on-invert: #0b0b0c;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --color-canvas: var(--nh-canvas);
+  --color-surface: var(--nh-surface);
+  --color-field: var(--nh-field);
+  --color-ink: var(--nh-ink);
+  --color-ink-2: var(--nh-ink-2);
+  --color-ink-3: var(--nh-ink-3);
+  --color-line: var(--nh-line);
+  --color-invert: var(--nh-invert);
+  --color-on-invert: var(--nh-on-invert);
+  --radius-card: 28px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--nh-canvas);
+    color: var(--nh-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss03";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--nh-ink);
+    color: var(--nh-surface);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--nh-ink);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  /* El selector de fecha nativo hereda el esquema de color del tema. */
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    opacity: 0.55;
+    cursor: pointer;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes nh-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nh-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@utility animate-rise {
+  animation: nh-rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@utility animate-fade {
+  animation: nh-fade 0.2s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,41 @@
+name: Instalador de Windows
+
+# Compila la app de escritorio y deja el instalador (.exe) como archivo descargable.
+# Se ejecuta a mano desde la pestaña Actions, al publicar una etiqueta v* o cuando cambia la app de escritorio.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths:
+      - "apps/desktop/src-tauri/**"
+      - ".github/workflows/instalador-windows.yml"
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Instalar dependencias
+        run: npm install
+
+      - name: Compilar instalador
+        run: npm run tauri -- build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NuHealth-instalador-windows
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

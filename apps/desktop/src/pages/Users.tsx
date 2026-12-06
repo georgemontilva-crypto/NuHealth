@@ -1,0 +1,203 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { KeyRound, Lock, Plus, UserCog } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { ROLES, ROLE_LABELS, passwordSchema, userCreateInput, type Role } from "@nuhealth/shared";
+import PasswordInput from "../components/PasswordInput";
+import { Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, Notice, PageHeader, Select, Spinner, Switch } from "../components/ui";
+import { errorMessage, queryClient, useTRPC, type Outputs } from "../lib/api";
+import { initials, timeAgo } from "../lib/format";
+import { useSession } from "../lib/session";
+
+type User = Outputs["users"]["list"][number];
+
+function NewUser({ onClose }: { onClose: () => void }) {
+  const trpc = useTRPC();
+  const [form, setForm] = useState({ fullName: "", username: "", role: "recepcion" as Role, password: "" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const create = useMutation(
+    trpc.users.create.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries();
+        onClose();
+      },
+    }),
+  );
+
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = userCreateInput.safeParse(form);
+    if (!parsed.success) {
+      const next: Record<string, string> = {};
+      for (const issue of parsed.error.issues) next[String(issue.path[0])] ??= issue.message;
+      setErrors(next);
+      return;
+    }
+    setErrors({});
+    create.mutate(parsed.data);
+  };
+
+  return (
+    <Modal title="Nuevo usuario" subtitle="Cada persona entra con su propia cuenta." onClose={onClose} size="sm">
+      <form onSubmit={submit} noValidate className="space-y-4">
+        <Field label="Nombre completo" error={errors.fullName}>
+          <Input value={form.fullName} onChange={set("fullName")} autoFocus autoComplete="off" />
+        </Field>
+        <Field label="Usuario" error={errors.username}>
+          <Input value={form.username} onChange={set("username")} autoCapitalize="none" spellCheck={false} autoComplete="off" />
+        </Field>
+        <Field label="Rol">
+          <Select value={form.role} onChange={set("role")}>
+            {ROLES.map((role) => (
+              <option key={role} value={role}>
+                {ROLE_LABELS[role]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Contraseña inicial" error={errors.password} hint="Mínimo 10 caracteres, con letras y números.">
+          <PasswordInput value={form.password} onChange={set("password")} autoComplete="new-password" />
+        </Field>
+        {create.isError ? <Notice>{errorMessage(create.error)}</Notice> : null}
+        <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={create.isPending}>
+            Crear usuario
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
+  const trpc = useTRPC();
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const reset = useMutation(trpc.users.resetPassword.mutationOptions({ onSuccess: onClose }));
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = passwordSchema.safeParse(password);
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Contraseña inválida");
+      return;
+    }
+    setError(null);
+    reset.mutate({ id: user.id, password });
+  };
+
+  return (
+    <Modal title="Restablecer contraseña" subtitle={`${user.fullName} tendrá que entrar con la nueva contraseña.`} onClose={onClose} size="sm">
+      <form onSubmit={submit} noValidate className="space-y-4">
+        <Field label="Nueva contraseña" error={error ?? undefined} hint="Mínimo 10 caracteres, con letras y números.">
+          <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="new-password" />
+        </Field>
+        {reset.isError ? <Notice>{errorMessage(reset.error)}</Notice> : null}
+        <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={reset.isPending}>
+            Guardar
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export default function Users() {
+  const trpc = useTRPC();
+  const me = useSession();
+  const [creating, setCreating] = useState(false);
+  const [resetting, setResetting] = useState<User | null>(null);
+
+  const list = useQuery(trpc.users.list.queryOptions());
+  const update = useMutation(trpc.users.update.mutationOptions({ onSettled: () => queryClient.invalidateQueries() }));
+
+  return (
+    <>
+      <PageHeader
+        title="Usuarios"
+        subtitle="Cada rol ve solo los módulos que necesita."
+        actions={
+          <Button onClick={() => setCreating(true)} icon={<Plus className="size-[18px]" />}>
+            Nuevo usuario
+          </Button>
+        }
+      />
+
+      {update.isError ? (
+        <div className="mb-4">
+          <Notice>{errorMessage(update.error)}</Notice>
+        </div>
+      ) : null}
+
+      <Card className="!p-3 sm:!p-4">
+        {list.isPending ? (
+          <div className="grid place-items-center py-20">
+            <Spinner className="size-7" />
+          </div>
+        ) : list.isError ? (
+          <EmptyState icon={<UserCog className="size-6" />} title="No se pudo cargar la lista" text={errorMessage(list.error)} />
+        ) : (
+          <ul>
+            {list.data.map((user) => {
+              const isMe = user.id === me.id;
+              return (
+                <li key={user.id} className="flex flex-wrap items-center gap-3 border-b border-line px-2 py-3.5 last:border-0 sm:flex-nowrap sm:gap-4 sm:px-3">
+                  <Avatar text={initials(user.fullName)} solid={user.active} />
+                  <div className="min-w-0 flex-1 basis-40">
+                    <p className="flex items-center gap-2 truncate text-[15px] font-medium sm:text-base">
+                      <span className={user.active ? "truncate" : "truncate text-ink-3 line-through"}>{user.fullName}</span>
+                      {isMe ? <Badge>Tú</Badge> : null}
+                      {user.locked ? (
+                        <Badge solid>
+                          <Lock className="size-3" /> Bloqueado
+                        </Badge>
+                      ) : null}
+                    </p>
+                    <p className="truncate text-[13px] text-ink-3">
+                      @{user.username} · {user.lastLoginAt ? `último ingreso ${timeAgo(user.lastLoginAt)}` : "nunca ha ingresado"}
+                    </p>
+                  </div>
+                  <div className="flex w-full items-center gap-2 sm:w-auto">
+                    <Select
+                      value={user.role}
+                      onChange={(e) => update.mutate({ id: user.id, role: e.target.value as Role })}
+                      aria-label={`Rol de ${user.fullName}`}
+                      className="!h-11 flex-1 sm:w-44 sm:flex-none"
+                    >
+                      {ROLES.map((role) => (
+                        <option key={role} value={role}>
+                          {ROLE_LABELS[role]}
+                        </option>
+                      ))}
+                    </Select>
+                    <IconButton label={`Restablecer contraseña de ${user.fullName}`} onClick={() => setResetting(user)}>
+                      <KeyRound className="size-[18px]" />
+                    </IconButton>
+                    <Switch
+                      checked={user.active}
+                      disabled={isMe}
+                      onChange={(active) => update.mutate({ id: user.id, active })}
+                      label={user.active ? `Desactivar a ${user.fullName}` : `Activar a ${user.fullName}`}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+
+      {creating ? <NewUser onClose={() => setCreating(false)} /> : null}
+      {resetting ? <ResetPassword user={resetting} onClose={() => setResetting(null)} /> : null}
+    </>
+  );
+}

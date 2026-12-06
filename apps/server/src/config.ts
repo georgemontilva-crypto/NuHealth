@@ -1,0 +1,20 @@
+import path from "node:path";
+
+try {
+  process.loadEnvFile();
+} catch {
+  // Sin archivo .env: se usan los valores por defecto.
+}
+
+export const config = {
+  port: Number(process.env.PORT ?? 4400),
+  host: process.env.HOST ?? "0.0.0.0",
+  databaseUrl: process.env.DATABASE_URL || undefined,
+  dataDir: path.resolve(process.env.NUHEALTH_DATA_DIR ?? "data"),
+  sessionIdleMinutes: Number(process.env.SESSION_IDLE_MINUTES ?? 30),
+  sessionMaxHours: Number(process.env.SESSION_MAX_HOURS ?? 12),
+  maxFailedLogins: 5,
+  lockMinutes: 15,
+};
+
+export type Config = typeof config;

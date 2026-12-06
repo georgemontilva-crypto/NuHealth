@@ -1,0 +1,24 @@
+{
+  "name": "nuhealth",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n servidor,app -c white,gray \"npm run dev -w @nuhealth/server\" \"npm run dev -w @nuhealth/desktop\"",
+    "build": "npm run build -w @nuhealth/desktop && npm run build -w @nuhealth/server",
+    "start": "npm run start -w @nuhealth/server",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test -w @nuhealth/server",
+    "tauri": "npm run tauri -w @nuhealth/desktop --"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
