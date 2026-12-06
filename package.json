@@ -1,7 +1,7 @@
 {
   "name": "nuhealth",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -13,7 +13,8 @@
     "start": "npm run start -w @nuhealth/server",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test -w @nuhealth/server",
-    "tauri": "npm run tauri -w @nuhealth/desktop --"
+    "tauri": "npm run tauri -w @nuhealth/desktop --",
+    "license": "npm run license -w @nuhealth/server --"
   },
   "devDependencies": {
     "concurrently": "^9.2.0"

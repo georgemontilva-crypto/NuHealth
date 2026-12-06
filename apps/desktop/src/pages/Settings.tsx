@@ -2,6 +2,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleCheck, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { ROLE_LABELS, changePasswordInput, clinicInput } from "@nuhealth/shared";
+import BackupsCard from "../components/BackupsCard";
+import LicenseCard from "../components/LicenseCard";
 import PasswordInput from "../components/PasswordInput";
 import { Avatar, Badge, Button, Card, CardTitle, Field, Input, Notice, PageHeader, Segmented } from "../components/ui";
 import { endSession, errorMessage, getServerUrl, queryClient, useTRPC } from "../lib/api";
@@ -54,7 +56,7 @@ function ClinicCard() {
   };
 
   return (
-    <Card className="lg:col-span-7">
+    <Card>
       <CardTitle>Clínica</CardTitle>
       <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
         <Field label="Nombre" className="sm:col-span-2">
@@ -113,7 +115,7 @@ function PasswordCard() {
   };
 
   return (
-    <Card className="lg:col-span-7">
+    <Card>
       <CardTitle>Contraseña</CardTitle>
       <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
         <Field label="Contraseña actual" className="sm:col-span-2">
@@ -144,6 +146,7 @@ function PasswordCard() {
 export default function Settings() {
   const trpc = useTRPC();
   const me = useSession();
+  const can = useCan();
   const { theme } = useTheme();
   const status = useQuery(trpc.system.status.queryOptions());
 
@@ -152,25 +155,22 @@ export default function Settings() {
   return (
     <>
       <PageHeader title="Ajustes" />
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="lg:col-span-5">
-          <div className="flex items-center gap-4">
-            <Avatar text={initials(me.fullName)} size="lg" solid />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[19px] font-semibold tracking-[-0.02em]">{me.fullName}</p>
-              <p className="truncate text-sm text-ink-3">@{me.username}</p>
+      <div className="grid items-start gap-4 lg:grid-cols-12">
+        <div className="grid gap-4 lg:col-span-5">
+          <Card>
+            <div className="flex items-center gap-4">
+              <Avatar text={initials(me.fullName)} size="lg" solid />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[19px] font-semibold tracking-[-0.02em]">{me.fullName}</p>
+                <p className="truncate text-sm text-ink-3">@{me.username}</p>
+              </div>
+              <Badge>{ROLE_LABELS[me.role]}</Badge>
             </div>
-            <Badge>{ROLE_LABELS[me.role]}</Badge>
-          </div>
-          <p className="mt-5 text-[13px] text-ink-3">La sesión se cierra sola tras {me.idleMinutes} minutos sin actividad.</p>
-          <Button variant="secondary" className="mt-4 w-full" onClick={() => logout.mutate()} loading={logout.isPending} icon={<LogOut className="size-[18px]" />}>
-            Cerrar sesión
-          </Button>
-        </Card>
-
-        <ClinicCard />
-
-        <div className="grid content-start gap-4 lg:col-span-5">
+            <p className="mt-5 text-[13px] text-ink-3">La sesión se cierra sola tras {me.idleMinutes} minutos sin actividad.</p>
+            <Button variant="secondary" className="mt-4 w-full" onClick={() => logout.mutate()} loading={logout.isPending} icon={<LogOut className="size-[18px]" />}>
+              Cerrar sesión
+            </Button>
+          </Card>
           <Card>
             <CardTitle>Apariencia</CardTitle>
             <Segmented<Theme>
@@ -204,9 +204,14 @@ export default function Settings() {
               </div>
             </dl>
           </Card>
+          {can("license.manage") ? <LicenseCard /> : null}
         </div>
 
-        <PasswordCard />
+        <div className="grid gap-4 lg:col-span-7">
+          <ClinicCard />
+          <PasswordCard />
+          {can("backups.manage") ? <BackupsCard /> : null}
+        </div>
       </div>
     </>
   );

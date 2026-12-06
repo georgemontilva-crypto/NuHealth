@@ -1,8 +1,11 @@
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import cors from "cors";
 import express, { type Express } from "express";
+import { can } from "@nuhealth/shared";
 import type { Config } from "./config";
 import type { Database } from "./db/client";
+import { auditNow } from "./lib/audit";
+import { BackupError, backupPath, effectiveBackupDir, getBackupSettings, restoreBackup } from "./lib/backup";
 import { resolveSession } from "./lib/sessions";
 import { findUiDir } from "./paths";
 import { appRouter } from "./router";
@@ -14,7 +17,7 @@ function bearerToken(header: string | undefined): string | null {
   return scheme?.toLowerCase() === "bearer" && token ? token : null;
 }
 
-export function createApp(database: Database, config: Config): Express {
+export function createApp(database: Database, config: Config, serverId: string): Express {
   const app = express();
   app.disable("x-powered-by");
 
@@ -33,6 +36,51 @@ export function createApp(database: Database, config: Config): Express {
     res.json({ ok: true });
   });
 
+  /* Descarga de un respaldo. El archivo está cifrado: sin la clave de recuperación no se puede leer. */
+  app.get("/api/backups/:name", async (req, res) => {
+    const token = bearerToken(req.headers.authorization);
+    const session = token ? await resolveSession(database.db, config, token) : null;
+    if (!session || !can(session.user.role, "backups.manage")) {
+      res.status(403).json({ error: "No tienes permiso para descargar respaldos." });
+      return;
+    }
+    const dir = effectiveBackupDir(config.dataDir, await getBackupSettings(database.db));
+    const file = await backupPath(dir, req.params.name);
+    if (!file) {
+      res.status(404).json({ error: "El respaldo no existe." });
+      return;
+    }
+    await auditNow(database.db, { user: session.user, action: "backup.downloaded", detail: { file: req.params.name } });
+    res.download(file, req.params.name);
+  });
+
+  /* Restauración en una instalación nueva. Solo funciona mientras no exista ningún usuario. */
+  let restoring = false;
+  app.post("/api/restore", express.raw({ type: "application/octet-stream", limit: "512mb" }), async (req, res) => {
+    if (restoring) {
+      res.status(409).json({ error: "Ya hay una restauración en curso." });
+      return;
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: "No se recibió ningún archivo de respaldo." });
+      return;
+    }
+    restoring = true;
+    try {
+      const header = await restoreBackup(database, req.body, String(req.headers["x-recovery-key"] ?? ""), config.dataDir);
+      res.json({ ok: true, clinic: header.clinic, createdAt: header.createdAt });
+    } catch (error) {
+      if (error instanceof BackupError) {
+        res.status(400).json({ error: error.message });
+      } else {
+        console.error("Restauración fallida:", error);
+        res.status(500).json({ error: "No se pudo restaurar el respaldo. Revisa el registro del servidor." });
+      }
+    } finally {
+      restoring = false;
+    }
+  });
+
   app.use(
     "/trpc",
     createExpressMiddleware({
@@ -41,9 +89,11 @@ export function createApp(database: Database, config: Config): Express {
         const token = bearerToken(req.headers.authorization);
         const session = token ? await resolveSession(database.db, config, token) : null;
         return {
+          database,
           db: database.db,
           config,
           engine: database.engine,
+          serverId,
           user: session?.user ?? null,
           sessionId: session?.sessionId ?? null,
         };

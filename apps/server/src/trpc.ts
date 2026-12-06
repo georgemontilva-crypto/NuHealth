@@ -2,15 +2,28 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { can, type Permission } from "@nuhealth/shared";
 import type { Config } from "./config";
-import type { Db, Engine } from "./db/client";
+import type { Database, Db, Engine } from "./db/client";
+import { licenseStatus, readOnlyMessage, type LicenseDeps } from "./lib/license";
 import type { SessionUser } from "./lib/sessions";
 
 export interface Context {
+  database: Database;
   db: Db;
   config: Config;
   engine: Engine;
+  /** Código de este equipo, al que se atan las licencias. */
+  serverId: string;
   user: SessionUser | null;
   sessionId: string | null;
+}
+
+export function licenseDeps(ctx: Pick<Context, "config" | "serverId">): LicenseDeps {
+  return {
+    publicKey: ctx.config.licensePublicKey,
+    serverId: ctx.serverId,
+    trialDays: ctx.config.trialDays,
+    graceDays: ctx.config.graceDays,
+  };
 }
 
 const t = initTRPC.context<Context>().create({ transformer: superjson });
@@ -35,3 +48,14 @@ export const withPermission = (permission: Permission) =>
     }
     return next();
   });
+
+/**
+ * Bloquea la operación cuando el sistema está en solo lectura (licencia vencida, prueba
+ * terminada o reloj atrasado). Se aplica a lo que crea o cambia registros; consultar,
+ * respaldar e instalar una licencia siguen funcionando siempre.
+ */
+export const requireLicense = t.middleware(async ({ ctx, next }) => {
+  const status = await licenseStatus(ctx.db, licenseDeps(ctx));
+  if (status.readOnly) throw new TRPCError({ code: "FORBIDDEN", message: readOnlyMessage(status) });
+  return next();
+});

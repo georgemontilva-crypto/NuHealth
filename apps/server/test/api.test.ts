@@ -1,52 +1,31 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { config as baseConfig } from "../src/config";
-import { openDatabase, type Database } from "../src/db/client";
+import type { Config } from "../src/config";
+import type { Database } from "../src/db/client";
 import { resolveSession } from "../src/lib/sessions";
-import { createCaller } from "../src/router";
+import { ADMIN, SAMPLE_PATIENT as patient, makeEnv, type TestEnv } from "./helpers";
 
 /**
  * Pruebas de la API completa contra una base real.
- * Por defecto usan PostgreSQL embebido en memoria; con TEST_DATABASE_URL usan un PostgreSQL instalado (base vacía).
+ * Por defecto usan PostgreSQL embebido en memoria; con TEST_DATABASE_URL usan un PostgreSQL instalado.
  */
 
-const config = { ...baseConfig };
+let env: TestEnv;
 let database: Database;
-
-async function callerFor(token?: string) {
-  const session = token ? await resolveSession(database.db, config, token) : null;
-  return createCaller({
-    db: database.db,
-    config,
-    engine: database.engine,
-    user: session?.user ?? null,
-    sessionId: session?.sessionId ?? null,
-  });
-}
-
-const ADMIN = { username: "admin", password: "ClaveSegura2026" };
-const patient = {
-  docType: "V" as const,
-  docNumber: "12.345.678",
-  firstName: "María",
-  lastName: "González",
-  birthDate: "1990-05-14",
-  sex: "F" as const,
-  phone: "0414-5551234",
-};
+let config: Config;
+const callerFor = (token?: string) => env.callerFor(token);
 
 let adminToken = "";
 let receptionToken = "";
 let patientId = "";
 
 beforeAll(async () => {
-  database = await openDatabase(
-    process.env.TEST_DATABASE_URL ? { databaseUrl: process.env.TEST_DATABASE_URL } : { memory: true },
-  );
+  env = await makeEnv();
+  ({ database, config } = env);
 }, 120_000);
 
 afterAll(async () => {
-  await database.close();
+  await env.close();
 });
 
 describe("configuración inicial", () => {

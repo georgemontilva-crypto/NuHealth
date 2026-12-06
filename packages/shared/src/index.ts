@@ -31,6 +31,8 @@ export const PERMISSIONS = [
   "audit.view",
   "patients.view",
   "patients.edit",
+  "backups.manage",
+  "license.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -170,6 +172,58 @@ export const patientInput = z
 export type PatientInput = z.infer<typeof patientInput>;
 export type PatientFormValues = z.input<typeof patientInput>;
 
+/* ───────────── Respaldos ───────────── */
+
+export const backupConfigInput = z.object({
+  /** Carpeta de destino. Vacío = carpeta por defecto dentro de los datos del servidor. */
+  dir: z.string().trim().max(400).default(""),
+  auto: z.boolean(),
+  hour: z.number().int().min(0).max(23),
+  keep: z.number().int().min(3, "Conserva al menos 3 respaldos").max(365),
+});
+
+/* ───────────── Licencias ───────────── */
+
+export const PLANS = ["consultorio", "centro", "clinica"] as const;
+export type Plan = (typeof PLANS)[number];
+export const PLAN_LABELS: Record<Plan, string> = {
+  consultorio: "Consultorio",
+  centro: "Centro",
+  clinica: "Clínica",
+};
+
+export const LICENSE_STATES = ["desarrollo", "prueba", "activa", "gracia", "vencida", "sin_licencia", "reloj"] as const;
+export type LicenseState = (typeof LICENSE_STATES)[number];
+export const LICENSE_STATE_LABELS: Record<LicenseState, string> = {
+  desarrollo: "Desarrollo",
+  prueba: "Prueba",
+  activa: "Activa",
+  gracia: "En gracia",
+  vencida: "Vencida",
+  sin_licencia: "Sin licencia",
+  reloj: "Reloj alterado",
+};
+
+export interface LicenseStatus {
+  state: LicenseState;
+  /** En solo lectura se consulta, imprime y respalda, pero no se crean ni cambian registros. */
+  readOnly: boolean;
+  /** Código de este equipo: se envía al proveedor para emitir la licencia. */
+  serverId: string;
+  clinic: string | null;
+  plan: Plan | null;
+  seats: number | null;
+  expiresAt: Date | null;
+  /** Días que faltan para el siguiente cambio de estado (vencimiento, fin de gracia o fin de prueba). */
+  daysLeft: number | null;
+  /** Motivo por el que la licencia instalada no es válida, si aplica. */
+  problem: string | null;
+}
+
+export const licenseInstallInput = z.object({
+  code: z.string().trim().min(20, "Pega el código de licencia completo").max(4000),
+});
+
 /* ───────────── Etiquetas de auditoría ───────────── */
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -186,6 +240,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "patient.created": "Paciente registrado",
   "patient.updated": "Paciente modificado",
   "patient.viewed": "Ficha de paciente consultada",
+  "backup.enabled": "Respaldos activados",
+  "backup.created": "Respaldo creado",
+  "backup.failed": "Respaldo fallido",
+  "backup.configured": "Ajustes de respaldo modificados",
+  "backup.key_revealed": "Clave de recuperación consultada",
+  "backup.downloaded": "Respaldo descargado",
+  "backup.restored": "Sistema restaurado desde un respaldo",
+  "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.2.0";

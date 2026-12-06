@@ -20,6 +20,10 @@ export type Engine = "postgres" | "embebido";
 export interface Database {
   db: Db;
   engine: Engine;
+  /** Carpeta de migraciones con la que se abrió la base. */
+  migrationsFolder: string;
+  /** Aplica las migraciones pendientes de la carpeta indicada (por defecto, la de la base). */
+  migrate: (folder?: string) => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -30,6 +34,8 @@ export interface DatabaseOptions {
   dataDir?: string;
   /** Base embebida en memoria (pruebas). */
   memory?: boolean;
+  /** Carpeta de migraciones alternativa (pruebas de versiones anteriores). */
+  migrationsFolder?: string;
 }
 
 /**
@@ -37,11 +43,14 @@ export interface DatabaseOptions {
  * Con `databaseUrl` se conecta a PostgreSQL; sin ella usa PostgreSQL embebido (PGlite).
  */
 export async function openDatabase(options: DatabaseOptions): Promise<Database> {
+  const folder = options.migrationsFolder ?? migrationsFolder;
+
   if (options.databaseUrl) {
     const pool = new pg.Pool({ connectionString: options.databaseUrl, max: 10 });
     const db = drizzlePg(pool, { schema });
-    await migratePg(db, { migrationsFolder });
-    return { db, engine: "postgres", close: () => pool.end() };
+    const migrate = (target = folder) => migratePg(db, { migrationsFolder: target });
+    await migrate();
+    return { db, engine: "postgres", migrationsFolder: folder, migrate, close: () => pool.end() };
   }
 
   let client: PGlite;
@@ -53,10 +62,13 @@ export async function openDatabase(options: DatabaseOptions): Promise<Database> 
     client = new PGlite(dir);
   }
   const lite = drizzleLite(client, { schema });
-  await migrateLite(lite, { migrationsFolder });
+  const migrate = (target = folder) => migrateLite(lite, { migrationsFolder: target });
+  await migrate();
   return {
     db: lite as unknown as Db,
     engine: "embebido",
+    migrationsFolder: folder,
+    migrate,
     close: () => client.close(),
   };
 }

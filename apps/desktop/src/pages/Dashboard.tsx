@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { AUDIT_ACTION_LABELS } from "@nuhealth/shared";
+import { AUDIT_ACTION_LABELS, LICENSE_STATE_LABELS } from "@nuhealth/shared";
 import { LogoMark } from "../components/Logo";
 import { Avatar, Badge, Button, Card, CardTitle, EmptyState, IconButton, PageHeader, Spinner, cn } from "../components/ui";
 import { useTRPC } from "../lib/api";
@@ -221,13 +221,19 @@ export default function Dashboard() {
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-ink-2">Respaldos</dt>
                 <dd>
-                  <Badge>Pendiente</Badge>
+                  {!data.backup.enabled ? (
+                    <Badge>Sin activar</Badge>
+                  ) : data.backup.overdue ? (
+                    <Badge solid>Atrasado</Badge>
+                  ) : (
+                    <Badge>{data.backup.lastAt ? timeAgo(data.backup.lastAt) : "Al día"}</Badge>
+                  )}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-ink-2">Licencia</dt>
                 <dd>
-                  <Badge>Desarrollo</Badge>
+                  <Badge solid={data.license.readOnly}>{LICENSE_STATE_LABELS[data.license.state]}</Badge>
                 </dd>
               </div>
             </dl>

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +14,17 @@ function findServerRoot(): string {
 
 export const serverRoot = findServerRoot();
 export const migrationsFolder = path.join(serverRoot, "drizzle");
+
+/**
+ * Clave pública de licencias: variable NUHEALTH_LICENSE_PUBLIC_KEY o archivo license-public.pem
+ * junto al servidor. Devuelve null si no hay ninguna (modo desarrollo).
+ */
+export function findLicensePublicKey(): string | null {
+  const fromEnv = process.env.NUHEALTH_LICENSE_PUBLIC_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  const file = path.join(serverRoot, "license-public.pem");
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
+}
 
 /** Carpeta con la interfaz ya compilada, si existe. */
 export function findUiDir(): string | null {

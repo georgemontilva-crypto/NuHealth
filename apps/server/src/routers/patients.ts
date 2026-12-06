@@ -5,10 +5,10 @@ import { patientInput, type PatientInput } from "@nuhealth/shared";
 import type { Executor } from "../db/client";
 import { patients } from "../db/schema";
 import { audit } from "../lib/audit";
-import { router, withPermission } from "../trpc";
+import { requireLicense, router, withPermission } from "../trpc";
 
 const view = withPermission("patients.view");
-const edit = withPermission("patients.edit");
+const edit = withPermission("patients.edit").use(requireLicense);
 
 const orNull = (value: string) => (value.length > 0 ? value : null);
 

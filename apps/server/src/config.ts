@@ -1,4 +1,5 @@
 import path from "node:path";
+import { findLicensePublicKey } from "./paths";
 
 try {
   process.loadEnvFile();
@@ -15,6 +16,12 @@ export const config = {
   sessionMaxHours: Number(process.env.SESSION_MAX_HOURS ?? 12),
   maxFailedLogins: 5,
   lockMinutes: 15,
+  /** Clave pública con la que se verifican las licencias. Sin ella el sistema corre en modo desarrollo. */
+  licensePublicKey: findLicensePublicKey(),
+  /** Días de prueba desde la instalación cuando todavía no hay licencia. */
+  trialDays: 15,
+  /** Días de gracia después del vencimiento antes de pasar a solo lectura. */
+  graceDays: 15,
 };
 
 export type Config = typeof config;

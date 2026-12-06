@@ -2,7 +2,7 @@
 
 Sistema de gestión de clínicas que funciona sin internet. Los datos viven en la computadora o la red local de cada clínica.
 
-Este repositorio contiene la **etapa 0 (base)** y el primer módulo de la etapa 1 (pacientes).
+Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el primer módulo de la etapa 1 (pacientes).
 
 ## Qué incluye hoy
 
@@ -15,8 +15,10 @@ Este repositorio contiene la **etapa 0 (base)** y el primer módulo de la etapa 
 | Auditoría encadenada con hash; la base rechaza modificarla o borrarla | Funciona |
 | Pacientes: registro, búsqueda, ficha y edición | Funciona |
 | Interfaz en blanco y negro, modo oscuro, adaptable a teléfono | Funciona |
+| Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
+| Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |
 | App de escritorio (Tauri) | Estructura lista; se compila en GitHub Actions |
-| Respaldos cifrados, licencias, instalador con servidor incluido, TLS en la red local | Pendiente |
+| Instalador con servidor incluido, TLS en la red local, cifrado del volumen de datos | Pendiente |
 
 ## Requisitos
 
@@ -72,6 +74,62 @@ packages/
 - Para usar un PostgreSQL instalado, copia `apps/server/.env.example` como `apps/server/.env` y define `DATABASE_URL`.
 - Después de cambiar `apps/server/src/db/schema.ts`, genera la migración con `npm run db:generate -w @nuhealth/server`.
 
+## Respaldos
+
+Se activan en **Ajustes → Respaldos**. Al activarlos el sistema muestra una **clave de recuperación** de 24 caracteres: es lo único que abre los respaldos, así que la clínica debe guardarla fuera de la computadora.
+
+- Cada respaldo es un archivo `.nhbak` cifrado con AES-256-GCM.
+- Hay un respaldo automático por día a partir de la hora configurada, y se puede hacer uno manual en cualquier momento.
+- La carpeta de destino se cambia en Ajustes; lo recomendable es un disco externo.
+- Para recuperar los datos en otra computadora: instala NuHealth, y en la primera pantalla elige **Tengo un respaldo**, sube el archivo y escribe la clave.
+- Un respaldo de una versión anterior se restaura en una versión más nueva: el sistema aplica solo las migraciones que falten.
+
+## Licencias
+
+Sin clave pública el servidor corre en **modo desarrollo** y no restringe nada. Para activar la verificación de licencias hay que generar el par de claves una sola vez.
+
+### 1. Generar las claves (una sola vez, en tu PC)
+
+```powershell
+npx tsx apps/server/scripts/license.ts keygen
+```
+
+Esto crea dos archivos:
+
+- La **clave privada** en tu carpeta de usuario (`.nuhealth\license-private.pem`). Con ella se emiten licencias: haz una copia segura y no la subas a GitHub.
+- La **clave pública** en `apps/server/license-public.pem`. Esa sí se sube al repositorio:
+
+```powershell
+git add apps/server/license-public.pem
+git commit -m "Clave pública de licencias"
+git push
+```
+
+### 2. Emitir una licencia para una clínica
+
+La clínica te envía el **código de su equipo**, que aparece en Ajustes → Licencia (formato `NH-XXXX-XXXX-XXXX`). Con ese código:
+
+```powershell
+npx tsx apps/server/scripts/license.ts issue --clinic "Centro Médico Ejemplo" --server NH-XXXX-XXXX-XXXX --plan clinica --days 365 --seats 10
+```
+
+El comando imprime un texto que empieza por `NH1.`. Se lo envías a la clínica (por WhatsApp o correo) y el administrador lo pega en Ajustes → Licencia → Instalar licencia. No hace falta internet.
+
+Planes disponibles en `--plan`: `consultorio`, `centro`, `clinica`.
+
+### Cómo se comporta
+
+| Situación | Qué pasa |
+| --- | --- |
+| Instalación nueva sin licencia | 15 días de prueba con todo habilitado |
+| Licencia vigente | Todo habilitado |
+| Licencia vencida hace menos de 15 días | Sigue funcionando, con aviso |
+| Licencia vencida hace más de 15 días, o prueba terminada | Solo lectura: se consulta, se imprime y se respalda, pero no se registran datos |
+| Licencia de otra computadora | No se acepta |
+| Fecha del equipo atrasada varios días | Solo lectura hasta corregirla |
+
+El sistema nunca bloquea el acceso a los datos ya registrados ni los respaldos.
+
 ## App de escritorio
 
 El instalador de Windows se compila en GitHub: pestaña **Actions** → **Instalador de Windows** → **Run workflow**. Al terminar, el `.exe` queda en la sección **Artifacts** de esa ejecución.
@@ -86,6 +144,6 @@ npm run tauri -- dev
 
 ## Seguridad: lo que ya está y lo que falta
 
-Ya está: contraseñas con Argon2id, sesiones con token que solo se guarda como hash, bloqueo por intentos fallidos, permisos por rol en cada operación del servidor y auditoría inmutable.
+Ya está: contraseñas con Argon2id, sesiones con token que solo se guarda como hash, bloqueo por intentos fallidos, permisos por rol en cada operación del servidor, auditoría inmutable, respaldos cifrados y licencias firmadas con Ed25519.
 
-Falta antes de usarlo con pacientes reales: cifrado de la conexión en la red local (TLS), cifrado del volumen de datos, respaldos automáticos cifrados y revisión legal.
+Falta antes de usarlo con pacientes reales: cifrado de la conexión en la red local (TLS), cifrado del volumen de datos, proteger con Windows (DPAPI) la clave de respaldo que guarda el servidor, y revisión legal.

@@ -5,7 +5,7 @@ import type { Executor } from "../db/client";
 import { sessions, users } from "../db/schema";
 import { audit } from "../lib/audit";
 import { hashPassword } from "../lib/security";
-import { router, withPermission } from "../trpc";
+import { requireLicense, router, withPermission } from "../trpc";
 
 const manage = withPermission("users.manage");
 
@@ -36,7 +36,7 @@ export const usersRouter = router({
     return rows.map(({ lockedUntil, ...u }) => ({ ...u, locked: Boolean(lockedUntil && lockedUntil > now) }));
   }),
 
-  create: manage.input(userCreateInput).mutation(async ({ ctx, input }) => {
+  create: manage.use(requireLicense).input(userCreateInput).mutation(async ({ ctx, input }) => {
     const passwordHash = await hashPassword(input.password);
     return ctx.db.transaction(async (tx) => {
       const [taken] = await tx.select({ id: users.id }).from(users).where(eq(users.username, input.username)).limit(1);

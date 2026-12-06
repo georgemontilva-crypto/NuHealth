@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { clinicInput } from "@nuhealth/shared";
 import { clinic } from "../db/schema";
 import { audit } from "../lib/audit";
-import { authedProcedure, router, withPermission } from "../trpc";
+import { authedProcedure, requireLicense, router, withPermission } from "../trpc";
 
 export const clinicRouter = router({
   get: authedProcedure.query(async ({ ctx }) => {
@@ -13,6 +13,7 @@ export const clinicRouter = router({
   }),
 
   update: withPermission("clinic.manage")
+    .use(requireLicense)
     .input(clinicInput)
     .mutation(async ({ ctx, input }) => {
       await ctx.db.transaction(async (tx) => {

@@ -1,7 +1,9 @@
 import { auditRouter } from "./routers/audit";
 import { authRouter } from "./routers/auth";
+import { backupsRouter } from "./routers/backups";
 import { clinicRouter } from "./routers/clinic";
 import { dashboardRouter } from "./routers/dashboard";
+import { licenseRouter } from "./routers/license";
 import { patientsRouter } from "./routers/patients";
 import { systemRouter } from "./routers/system";
 import { usersRouter } from "./routers/users";
@@ -15,6 +17,8 @@ export const appRouter = router({
   patients: patientsRouter,
   audit: auditRouter,
   dashboard: dashboardRouter,
+  backups: backupsRouter,
+  license: licenseRouter,
 });
 
 export type AppRouter = typeof appRouter;

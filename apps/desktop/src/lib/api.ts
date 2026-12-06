@@ -122,3 +122,46 @@ export const trpcClient = createTRPCClient<AppRouter>({
     }),
   ],
 });
+
+/* ───────────── Respaldos por HTTP ───────────── */
+
+async function failure(response: Response, fallback: string): Promise<Error> {
+  try {
+    const body = (await response.json()) as { error?: string };
+    return new Error(body.error ?? fallback);
+  } catch {
+    return new Error(fallback);
+  }
+}
+
+/** Descarga un respaldo cifrado al equipo desde el que se está usando el sistema. */
+export async function downloadBackup(name: string): Promise<void> {
+  const response = await fetch(`${getServerUrl()}/api/backups/${encodeURIComponent(name)}`, {
+    headers: { authorization: `Bearer ${tokenStore.get() ?? ""}` },
+  });
+  if (!response.ok) throw await failure(response, "No se pudo descargar el respaldo.");
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Restaura un respaldo en una instalación nueva. */
+export async function restoreFromFile(file: File, recoveryKey: string): Promise<{ clinic: string | null; createdAt: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${getServerUrl()}/api/restore`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream", "x-recovery-key": recoveryKey.trim() },
+      body: file,
+    });
+  } catch {
+    throw new Error("No se pudo conectar con el servidor local.");
+  }
+  if (!response.ok) throw await failure(response, "No se pudo restaurar el respaldo.");
+  return (await response.json()) as { clinic: string | null; createdAt: string };
+}

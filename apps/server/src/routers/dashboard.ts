@@ -1,7 +1,9 @@
 import { and, count, desc, eq, gte } from "drizzle-orm";
 import { can } from "@nuhealth/shared";
 import { auditLog, patients, users } from "../db/schema";
-import { authedProcedure, router } from "../trpc";
+import { getBackupSettings, isOverdue, readBackupKey } from "../lib/backup";
+import { licenseStatus } from "../lib/license";
+import { authedProcedure, licenseDeps, router } from "../trpc";
 
 const DAYS = 14;
 
@@ -70,7 +72,17 @@ export const dashboardRouter = router({
         .limit(6);
     }
 
+    const backupSettings = await getBackupSettings(db);
+    const backupsEnabled = readBackupKey(ctx.config.dataDir) !== null;
+    const license = await licenseStatus(db, licenseDeps(ctx));
+
     return {
+      backup: {
+        enabled: backupsEnabled,
+        lastAt: backupSettings.lastAt ? new Date(backupSettings.lastAt) : null,
+        overdue: backupsEnabled && isOverdue(backupSettings),
+      },
+      license: { state: license.state, readOnly: license.readOnly, daysLeft: license.daysLeft },
       patientsTotal: totalRow?.n ?? 0,
       patientsThisMonth: monthRow?.n ?? 0,
       activeUsers: usersRow?.n ?? 0,

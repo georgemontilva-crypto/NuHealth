@@ -105,3 +105,10 @@ export const patients = pgTable(
     index("patients_created_idx").on(t.createdAt),
   ],
 );
+
+/** Ajustes del sistema en pares clave-valor: respaldos, licencia e instalación. */
+export const settings = pgTable("settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<unknown>().notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

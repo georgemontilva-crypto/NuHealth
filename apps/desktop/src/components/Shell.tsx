@@ -1,12 +1,13 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { type FormEvent, useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@nuhealth/shared";
 import { endSession, useTRPC } from "../lib/api";
 import { initials } from "../lib/format";
 import { useCan, useSession } from "../lib/session";
 import { setTheme, useTheme } from "../lib/theme";
+import { licenseSummary } from "./LicenseCard";
 import { LogoMark } from "./Logo";
 import { Avatar, IconButton, cn } from "./ui";
 
@@ -33,11 +34,22 @@ export default function Shell() {
   const navigate = useNavigate();
   const { dark } = useTheme();
   const [search, setSearch] = useState("");
+  const { pathname } = useLocation();
+
+  // Cada pantalla empieza desde arriba, sin heredar el desplazamiento de la anterior.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   const items = NAV.filter((item) => !item.permission || can(item.permission));
   const canSearch = can("patients.view");
 
   const logout = useMutation(trpc.auth.logout.mutationOptions({ onSettled: endSession }));
+
+  // Aviso de licencia: solo lectura, gracia, o los últimos días de la prueba.
+  const license = useQuery(trpc.license.status.queryOptions(undefined, { staleTime: 60_000, refetchInterval: 5 * 60_000 }));
+  const lic = license.data;
+  const showNotice = lic && (lic.readOnly || lic.state === "gracia" || (lic.state === "prueba" && (lic.daysLeft ?? 0) <= 5));
 
   const onSearch = (e: FormEvent) => {
     e.preventDefault();
@@ -119,6 +131,32 @@ export default function Shell() {
               </NavLink>
             </div>
           </header>
+
+          {showNotice ? (
+            <div
+              role="status"
+              className={cn(
+                "mb-6 flex flex-col gap-3 rounded-card px-5 py-4 text-[15px] font-medium sm:flex-row sm:items-center",
+                lic.readOnly ? "bg-invert text-on-invert" : "border-2 border-ink bg-surface",
+              )}
+            >
+              <p className="flex-1">
+                {lic.readOnly ? <span className="font-semibold">Solo lectura. </span> : null}
+                {licenseSummary(lic)}
+              </p>
+              {can("license.manage") ? (
+                <NavLink
+                  to="/ajustes"
+                  className={cn(
+                    "inline-flex h-9 shrink-0 items-center justify-center rounded-full px-4 text-[13px] font-medium",
+                    lic.readOnly ? "bg-on-invert text-invert" : "bg-invert text-on-invert",
+                  )}
+                >
+                  Ver licencia
+                </NavLink>
+              ) : null}
+            </div>
+          ) : null}
 
           <main className="animate-rise">
             <Outlet />
