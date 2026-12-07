@@ -69,11 +69,22 @@ export const authRouter = router({
   }),
 
   /** Usuario de la sesión actual con sus permisos. */
-  me: authedProcedure.query(({ ctx }) => ({
-    ...ctx.user,
-    permissions: [...ROLE_PERMISSIONS[ctx.user.role]],
-    idleMinutes: ctx.config.sessionIdleMinutes,
-  })),
+  me: authedProcedure.query(async ({ ctx }) => {
+    const [row] = await ctx.db
+      .select({ attends: users.attends, specialty: users.specialty, professionalId: users.professionalId })
+      .from(users)
+      .where(eq(users.id, ctx.user.id))
+      .limit(1);
+    return {
+      ...ctx.user,
+      /** Atiende pacientes: puede iniciar consultas y recibir citas. */
+      attends: row?.attends ?? false,
+      specialty: row?.specialty ?? null,
+      professionalId: row?.professionalId ?? null,
+      permissions: [...ROLE_PERMISSIONS[ctx.user.role]],
+      idleMinutes: ctx.config.sessionIdleMinutes,
+    };
+  }),
 
   changePassword: authedProcedure.input(changePasswordInput).mutation(async ({ ctx, input }) => {
     const [user] = await ctx.db.select().from(users).where(eq(users.id, ctx.user.id)).limit(1);

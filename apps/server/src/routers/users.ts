@@ -28,6 +28,7 @@ export const usersRouter = router({
         active: users.active,
         attends: users.attends,
         specialty: users.specialty,
+        professionalId: users.professionalId,
         lockedUntil: users.lockedUntil,
         lastLoginAt: users.lastLoginAt,
         createdAt: users.createdAt,
@@ -52,6 +53,7 @@ export const usersRouter = router({
           passwordHash,
           attends: input.attends ?? input.role === "medico",
           specialty: input.specialty || null,
+          professionalId: input.professionalId || null,
         })
         .returning({ id: users.id });
       if (!created) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "No se pudo crear el usuario." });
@@ -88,6 +90,7 @@ export const usersRouter = router({
         .set({
           ...changes,
           ...(changes.specialty !== undefined ? { specialty: changes.specialty || null } : {}),
+          ...(changes.professionalId !== undefined ? { professionalId: changes.professionalId || null } : {}),
           // Al reactivar una cuenta se levanta también el bloqueo por intentos fallidos.
           ...(changes.active === true ? { failedAttempts: 0, lockedUntil: null } : {}),
         })

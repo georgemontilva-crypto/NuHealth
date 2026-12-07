@@ -15,6 +15,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Auditoría encadenada con hash; la base rechaza modificarla o borrarla | Funciona |
 | Pacientes: registro, búsqueda, ficha y edición | Funciona |
 | Agenda: citas por profesional, sin cruces de horario, sala de espera y estados | Funciona |
+| Historia clínica: consultas con signos vitales, diagnósticos, récipe e indicaciones para imprimir; al firmar quedan fijas y se amplían con notas adicionales | Funciona |
+| Catálogo CIE-10 para buscar diagnósticos, caja bimoneda | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |

@@ -7,6 +7,7 @@ import { SessionProvider, useCan } from "./lib/session";
 import Agenda from "./pages/Agenda";
 import Audit from "./pages/Audit";
 import Connect from "./pages/Connect";
+import Consultation from "./pages/Consultation";
 import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import PatientDetail from "./pages/PatientDetail";
@@ -37,6 +38,7 @@ function AppRoutes() {
           </>
         ) : null}
         {can("agenda.view") ? <Route path="agenda" element={<Agenda />} /> : null}
+        {can("records.view") ? <Route path="consultas/:id" element={<Consultation />} /> : null}
         {can("users.manage") ? <Route path="usuarios" element={<Users />} /> : null}
         {can("audit.view") ? <Route path="auditoria" element={<Audit />} /> : null}
         <Route path="ajustes" element={<Settings />} />

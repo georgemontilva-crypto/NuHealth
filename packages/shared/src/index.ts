@@ -35,13 +35,16 @@ export const PERMISSIONS = [
   "license.manage",
   "agenda.view",
   "agenda.edit",
+  "records.view",
+  "records.edit",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
-  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit"],
-  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit"],
+  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit"],
+  // Enfermería consulta la historia pero no escribe ni firma consultas.
+  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view"],
   recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit"],
   caja: ["patients.view", "agenda.view"],
   laboratorio: ["patients.view"],
@@ -122,6 +125,8 @@ export const userCreateInput = z.object({
   /** Atiende pacientes: aparece como profesional en la agenda. Por defecto, sí para el rol médico. */
   attends: z.boolean().optional(),
   specialty: optionalText(80),
+  /** Matrícula profesional que sale en el récipe (por ejemplo "MPPS 123456 · CMZ 7890"). */
+  professionalId: optionalText(80),
 });
 
 export const userUpdateInput = z.object({
@@ -131,11 +136,89 @@ export const userUpdateInput = z.object({
   active: z.boolean().optional(),
   attends: z.boolean().optional(),
   specialty: z.string().trim().max(80).optional(),
+  professionalId: z.string().trim().max(80).optional(),
 });
 
 export const userResetPasswordInput = z.object({
   id: z.uuid(),
   password: passwordSchema,
+});
+
+/* ───────────── Historia clínica ───────────── */
+
+export const CONSULTATION_STATUSES = ["borrador", "firmada"] as const;
+export type ConsultationStatus = (typeof CONSULTATION_STATUSES)[number];
+export const CONSULTATION_STATUS_LABELS: Record<ConsultationStatus, string> = { borrador: "Borrador", firmada: "Firmada" };
+
+export const DIAGNOSIS_KINDS = ["presuntivo", "definitivo"] as const;
+export type DiagnosisKind = (typeof DIAGNOSIS_KINDS)[number];
+export const DIAGNOSIS_KIND_LABELS: Record<DiagnosisKind, string> = { presuntivo: "Presuntivo", definitivo: "Definitivo" };
+
+const vital = (min: number, max: number, what: string) =>
+  z.number(`${what}: escribe un número`).min(min, `${what}: mínimo ${min}`).max(max, `${what}: máximo ${max}`).nullable().default(null);
+
+/** Signos vitales. Todos son opcionales; los rangos solo descartan errores de tipeo. */
+export const vitalsSchema = z.object({
+  systolic: vital(40, 300, "Tensión sistólica"),
+  diastolic: vital(20, 200, "Tensión diastólica"),
+  heartRate: vital(20, 300, "Frecuencia cardíaca"),
+  respRate: vital(4, 90, "Frecuencia respiratoria"),
+  temperature: vital(30, 45, "Temperatura"),
+  spo2: vital(40, 100, "Saturación"),
+  weightKg: vital(0.3, 400, "Peso"),
+  heightCm: vital(20, 250, "Talla"),
+});
+export type Vitals = z.infer<typeof vitalsSchema>;
+export const EMPTY_VITALS: Vitals = {
+  systolic: null,
+  diastolic: null,
+  heartRate: null,
+  respRate: null,
+  temperature: null,
+  spo2: null,
+  weightKg: null,
+  heightCm: null,
+};
+
+/** Índice de masa corporal, o null si falta el peso o la talla. */
+export function bmi(weightKg: number | null, heightCm: number | null): number | null {
+  if (!weightKg || !heightCm) return null;
+  const m = heightCm / 100;
+  return Math.round((weightKg / (m * m)) * 10) / 10;
+}
+
+export const diagnosisSchema = z.object({
+  /** Código CIE-10, opcional. */
+  code: z.string().trim().toUpperCase().max(10, "Máximo 10 caracteres").default(""),
+  text: z.string().trim().min(2, "Escribe el diagnóstico").max(200, "Máximo 200 caracteres"),
+  kind: z.enum(DIAGNOSIS_KINDS).default("presuntivo"),
+});
+export type Diagnosis = z.infer<typeof diagnosisSchema>;
+
+export const prescriptionItemSchema = z.object({
+  drug: z.string().trim().min(2, "Escribe el medicamento").max(120, "Máximo 120 caracteres"),
+  /** Presentación y cantidad: "500 mg, 21 tabletas". */
+  presentation: optionalText(120),
+  /** Cómo tomarlo: "1 tableta cada 8 horas por 7 días". */
+  instructions: optionalText(300),
+});
+export type PrescriptionItem = z.infer<typeof prescriptionItemSchema>;
+
+export const consultationInput = z.object({
+  reason: optionalText(500),
+  illness: optionalText(6000),
+  exam: optionalText(6000),
+  vitals: vitalsSchema.default(EMPTY_VITALS),
+  diagnoses: z.array(diagnosisSchema).max(12, "Máximo 12 diagnósticos").default([]),
+  plan: optionalText(6000),
+  prescription: z.array(prescriptionItemSchema).max(20, "Máximo 20 medicamentos").default([]),
+  indications: optionalText(3000),
+});
+export type ConsultationInput = z.infer<typeof consultationInput>;
+
+export const addendumInput = z.object({
+  id: z.uuid(),
+  text: z.string().trim().min(3, "Escribe la nota").max(4000, "Máximo 4000 caracteres"),
 });
 
 /* ───────────── Clínica ───────────── */
@@ -294,6 +377,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "appointment.created": "Cita creada",
   "appointment.updated": "Cita modificada",
   "appointment.status": "Estado de cita cambiado",
+  "consultation.created": "Consulta iniciada",
+  "consultation.viewed": "Consulta abierta",
+  "consultation.signed": "Consulta firmada",
+  "consultation.discarded": "Borrador de consulta descartado",
+  "consultation.addendum": "Nota agregada a una consulta firmada",
   "backup.enabled": "Respaldos activados",
   "backup.created": "Respaldo creado",
   "backup.failed": "Respaldo fallido",
@@ -304,4 +392,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.3.1";
+export const APP_VERSION = "0.4.0";

@@ -26,7 +26,7 @@ const MODULES: { name: string; icon: LucideIcon; stage: string; ready?: boolean 
   { name: "Pacientes", icon: UsersRound, stage: "Disponible", ready: true },
   { name: "Usuarios y auditoría", icon: ShieldCheck, stage: "Disponible", ready: true },
   { name: "Agenda", icon: CalendarDays, stage: "Disponible", ready: true },
-  { name: "Historia clínica", icon: Stethoscope, stage: "Etapa 1" },
+  { name: "Historia clínica", icon: Stethoscope, stage: "Disponible", ready: true },
   { name: "Caja bimoneda", icon: Wallet, stage: "Etapa 1" },
   { name: "Laboratorio", icon: FlaskConical, stage: "Etapa 2" },
   { name: "Farmacia", icon: Pill, stage: "Etapa 2" },

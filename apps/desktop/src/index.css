@@ -194,3 +194,30 @@
     min-width: 0;
   }
 }
+
+
+/* Impresión: solo sale la hoja preparada (récipe e indicaciones), nunca la pantalla. */
+.nh-print {
+  display: none;
+}
+@media print {
+  @page {
+    size: letter;
+    margin: 12mm;
+  }
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  #root {
+    display: none !important;
+  }
+  .nh-print {
+    display: block !important;
+    color: #000;
+    font-size: 11pt;
+    line-height: 1.4;
+  }
+}

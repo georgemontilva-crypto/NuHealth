@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Phone, Plus, Stethoscope, UserRound } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   APPOINTMENT_DURATIONS,
   APPOINTMENT_STATUS_LABELS,
@@ -192,6 +192,18 @@ function AppointmentDetail({ appointment, onClose, onEdit }: { appointment: Appo
     }),
   );
   const go = (status: AppointmentStatus) => setStatus.mutate({ id: appointment.id, status });
+  const me = useSession();
+  const navigate = useNavigate();
+  const startConsultation = useMutation(
+    trpc.consultations.create.mutationOptions({
+      onSuccess: async ({ id }) => {
+        await queryClient.invalidateQueries();
+        navigate(`/consultas/${id}`);
+      },
+    }),
+  );
+  // Solo el profesional de la cita la atiende desde aquí.
+  const canAttend = can("records.edit") && appointment.doctorId === me.id;
   const s = appointment.status;
   const open = s === "programada" || s === "confirmada" || s === "en_espera";
 
@@ -227,12 +239,24 @@ function AppointmentDetail({ appointment, onClose, onEdit }: { appointment: Appo
         </dl>
 
         {setStatus.isError ? <Notice>{errorMessage(setStatus.error)}</Notice> : null}
+        {startConsultation.isError ? <Notice>{errorMessage(startConsultation.error)}</Notice> : null}
+
+        {canAttend && open ? (
+          <Button
+            className="w-full"
+            loading={startConsultation.isPending}
+            onClick={() => startConsultation.mutate({ patientId: appointment.patientId, appointmentId: appointment.id })}
+            icon={<Stethoscope className="size-[18px]" />}
+          >
+            Atender: abrir consulta
+          </Button>
+        ) : null}
 
         {can("agenda.edit") ? (
           <div className="grid gap-2">
-            {s === "programada" ? <Button onClick={() => go("confirmada")} loading={setStatus.isPending}>Confirmar cita</Button> : null}
-            {s === "confirmada" ? <Button onClick={() => go("en_espera")} loading={setStatus.isPending}>Llegó: pasar a sala de espera</Button> : null}
-            {s === "en_espera" ? <Button onClick={() => go("atendida")} loading={setStatus.isPending}>Marcar como atendida</Button> : null}
+            {s === "programada" ? <Button variant={canAttend ? "secondary" : "primary"} onClick={() => go("confirmada")} loading={setStatus.isPending}>Confirmar cita</Button> : null}
+            {s === "confirmada" ? <Button variant={canAttend ? "secondary" : "primary"} onClick={() => go("en_espera")} loading={setStatus.isPending}>Llegó: pasar a sala de espera</Button> : null}
+            {s === "en_espera" ? <Button variant={canAttend ? "secondary" : "primary"} onClick={() => go("atendida")} loading={setStatus.isPending}>Marcar como atendida</Button> : null}
             {s === "programada" ? <Button variant="secondary" onClick={() => go("en_espera")}>Llegó: pasar a sala de espera</Button> : null}
             {s === "programada" || s === "confirmada" ? <Button variant="secondary" onClick={() => go("no_asistio")}>No asistió</Button> : null}
             {!open && s !== "atendida" ? <Button onClick={() => go("programada")} loading={setStatus.isPending}>Reactivar cita</Button> : null}

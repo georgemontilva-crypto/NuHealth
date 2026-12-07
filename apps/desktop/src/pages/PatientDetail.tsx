@@ -1,5 +1,6 @@
+import HistoryCard from "../components/HistoryCard";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarDays, ChevronLeft, Mail, MapPin, Pencil, Phone, Stethoscope, TriangleAlert, UserRound } from "lucide-react";
+import { CalendarDays, ChevronLeft, Mail, MapPin, Pencil, Phone, TriangleAlert, UserRound } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import { SEX_LABELS } from "@nuhealth/shared";
@@ -143,18 +144,7 @@ export default function PatientDetail() {
               {p.background ?? "Sin antecedentes registrados"}
             </p>
           </Card>
-          <Card>
-            <div className="flex items-center gap-4">
-              <span className="grid size-12 shrink-0 place-items-center rounded-full bg-field text-ink-2">
-                <Stethoscope className="size-5" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-semibold">Consultas e historia clínica</p>
-                <p className="text-sm text-ink-2">Las consultas, diagnósticos y récipes llegan con la etapa 1.</p>
-              </div>
-              <Badge>Etapa 1</Badge>
-            </div>
-          </Card>
+          <HistoryCard patientId={p.id} />
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { KeyRound, Lock, Plus, Stethoscope, UserCog } from "lucide-react";
+import { KeyRound, Lock, Pencil, Plus, Stethoscope, UserCog } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { ROLES, ROLE_LABELS, passwordSchema, userCreateInput, type Role } from "@nuhealth/shared";
+import { ROLES, ROLE_LABELS, fullNameSchema, passwordSchema, userCreateInput, type Role } from "@nuhealth/shared";
 import PasswordInput from "../components/PasswordInput";
 import Select from "../components/Select";
 import { Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, Notice, PageHeader, Spinner, Switch, autoFocusOnDesktop } from "../components/ui";
@@ -15,7 +15,7 @@ const ROLE_OPTIONS = ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role
 
 function NewUser({ onClose }: { onClose: () => void }) {
   const trpc = useTRPC();
-  const [form, setForm] = useState({ fullName: "", username: "", role: "recepcion" as Role, password: "", specialty: "" });
+  const [form, setForm] = useState({ fullName: "", username: "", role: "recepcion" as Role, password: "", specialty: "", professionalId: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useMutation(
     trpc.users.create.mutationOptions({
@@ -55,9 +55,14 @@ function NewUser({ onClose }: { onClose: () => void }) {
           <Select label="Rol" value={form.role} onChange={(role) => setForm((f) => ({ ...f, role }))} options={ROLE_OPTIONS} />
         </Field>
         {form.role === "medico" ? (
-          <Field label="Especialidad" hint="Opcional. Los médicos aparecen en la agenda para asignarles citas.">
-            <Input value={form.specialty} onChange={set("specialty")} autoComplete="off" />
-          </Field>
+          <>
+            <Field label="Especialidad" hint="Opcional. Los médicos aparecen en la agenda para asignarles citas.">
+              <Input value={form.specialty} onChange={set("specialty")} autoComplete="off" />
+            </Field>
+            <Field label="Matrícula profesional" hint="Opcional. Sale en el récipe, por ejemplo: MPPS 123456 · CMZ 7890.">
+              <Input value={form.professionalId} onChange={set("professionalId")} autoComplete="off" />
+            </Field>
+          </>
         ) : null}
         <Field label="Contraseña inicial" error={errors.password} hint="Mínimo 10 caracteres, con letras y números.">
           <PasswordInput value={form.password} onChange={set("password")} autoComplete="new-password" />
@@ -69,6 +74,57 @@ function NewUser({ onClose }: { onClose: () => void }) {
           </Button>
           <Button type="submit" loading={create.isPending}>
             Crear usuario
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EditUser({ user, onClose }: { user: User; onClose: () => void }) {
+  const trpc = useTRPC();
+  const [form, setForm] = useState({ fullName: user.fullName, specialty: user.specialty ?? "", professionalId: user.professionalId ?? "" });
+  const [error, setError] = useState<string | null>(null);
+  const update = useMutation(
+    trpc.users.update.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries();
+        onClose();
+      },
+    }),
+  );
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const name = fullNameSchema.safeParse(form.fullName);
+    if (!name.success) {
+      setError(name.error.issues[0]?.message ?? "Nombre inválido");
+      return;
+    }
+    setError(null);
+    update.mutate({ id: user.id, fullName: name.data, specialty: form.specialty, professionalId: form.professionalId });
+  };
+
+  return (
+    <Modal title="Datos del usuario" subtitle={`@${user.username}`} onClose={onClose} size="sm">
+      <form onSubmit={submit} noValidate className="space-y-4">
+        <Field label="Nombre completo" error={error ?? undefined}>
+          <Input value={form.fullName} onChange={set("fullName")} autoComplete="off" />
+        </Field>
+        <Field label="Especialidad" hint="Sale en la agenda y en el récipe.">
+          <Input value={form.specialty} onChange={set("specialty")} autoComplete="off" />
+        </Field>
+        <Field label="Matrícula profesional" hint="Sale en el récipe, por ejemplo: MPPS 123456 · CMZ 7890.">
+          <Input value={form.professionalId} onChange={set("professionalId")} autoComplete="off" />
+        </Field>
+        {update.isError ? <Notice>{errorMessage(update.error)}</Notice> : null}
+        <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={update.isPending}>
+            Guardar
           </Button>
         </div>
       </form>
@@ -118,6 +174,7 @@ export default function Users() {
   const me = useSession();
   const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState<User | null>(null);
+  const [editing, setEditing] = useState<User | null>(null);
 
   const list = useQuery(trpc.users.list.queryOptions());
   const update = useMutation(trpc.users.update.mutationOptions({ onSettled: () => queryClient.invalidateQueries() }));
@@ -154,9 +211,15 @@ export default function Users() {
               return (
                 <li key={user.id} className="flex flex-wrap items-center gap-3 border-b border-line px-2 py-3.5 last:border-0 sm:flex-nowrap sm:gap-4 sm:px-3">
                   <Avatar text={initials(user.fullName)} solid={user.active} />
-                  <div className="min-w-0 flex-1 basis-40">
+                  <button
+                    type="button"
+                    onClick={() => setEditing(user)}
+                    title="Editar nombre, especialidad y matrícula"
+                    className="group min-w-0 flex-1 basis-40 rounded-2xl text-left"
+                  >
                     <p className="flex items-center gap-2 truncate text-[15px] font-medium sm:text-base">
                       <span className={user.active ? "truncate" : "truncate text-ink-3 line-through"}>{user.fullName}</span>
+                      <Pencil className="size-3.5 shrink-0 text-ink-3 transition group-hover:text-ink" aria-hidden />
                       {isMe ? <Badge>Tú</Badge> : null}
                       {user.locked ? (
                         <Badge solid>
@@ -168,7 +231,7 @@ export default function Users() {
                       @{user.username}
                       {user.attends ? ` · ${user.specialty || "atiende pacientes"}` : ""} · {user.lastLoginAt ? `último ingreso ${timeAgo(user.lastLoginAt)}` : "nunca ha ingresado"}
                     </p>
-                  </div>
+                  </button>
                   <div className="flex w-full items-center gap-2 sm:w-auto">
                     <Select
                       label={`Rol de ${user.fullName}`}
@@ -202,6 +265,7 @@ export default function Users() {
       </Card>
 
       {creating ? <NewUser onClose={() => setCreating(false)} /> : null}
+      {editing ? <EditUser user={editing} onClose={() => setEditing(null)} /> : null}
       {resetting ? <ResetPassword user={resetting} onClose={() => setResetting(null)} /> : null}
     </>
   );

@@ -12,7 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { AppointmentStatus, DocType, Role, Sex } from "@nuhealth/shared";
+import type { AppointmentStatus, ConsultationStatus, Diagnosis, DocType, PrescriptionItem, Role, Sex, Vitals } from "@nuhealth/shared";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -37,6 +37,8 @@ export const users = pgTable("users", {
   /** Atiende pacientes: se le pueden asignar citas. */
   attends: boolean("attends").notNull().default(false),
   specialty: text("specialty"),
+  /** Matrícula profesional (MPPS, colegio de médicos) que sale en el récipe. */
+  professionalId: text("professional_id"),
   failedAttempts: integer("failed_attempts").notNull().default(0),
   lockedUntil: ts("locked_until"),
   lastLoginAt: ts("last_login_at"),
@@ -140,4 +142,52 @@ export const appointments = pgTable(
     index("appointments_doctor_idx").on(t.doctorId, t.startsAt),
     index("appointments_patient_idx").on(t.patientId, t.startsAt),
   ],
+);
+
+/**
+ * Consulta médica. Mientras es borrador solo la edita su autor; al firmarla queda fija
+ * (la base rechaza cambiarla o borrarla) y lo que haga falta agregar va como nota adicional.
+ */
+export const consultations = pgTable(
+  "consultations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    doctorId: uuid("doctor_id")
+      .notNull()
+      .references(() => users.id),
+    appointmentId: uuid("appointment_id").references(() => appointments.id),
+    status: text("status").$type<ConsultationStatus>().notNull().default("borrador"),
+    reason: text("reason").notNull().default(""),
+    illness: text("illness").notNull().default(""),
+    exam: text("exam").notNull().default(""),
+    vitals: jsonb("vitals").$type<Vitals>().notNull(),
+    diagnoses: jsonb("diagnoses").$type<Diagnosis[]>().notNull(),
+    plan: text("plan").notNull().default(""),
+    prescription: jsonb("prescription").$type<PrescriptionItem[]>().notNull(),
+    indications: text("indications").notNull().default(""),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    signedAt: ts("signed_at"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("consultations_patient_idx").on(t.patientId, t.startedAt), index("consultations_doctor_idx").on(t.doctorId, t.startedAt)],
+);
+
+/** Notas agregadas a una consulta ya firmada. Solo se agregan; nunca se cambian ni se borran. */
+export const consultationAddenda = pgTable(
+  "consultation_addenda",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    consultationId: uuid("consultation_id")
+      .notNull()
+      .references(() => consultations.id),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => users.id),
+    text: text("text").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("consultation_addenda_idx").on(t.consultationId, t.createdAt)],
 );
