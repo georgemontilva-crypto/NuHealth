@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronRight, CircleCheck, FlaskConical, LogOut, Monitor, Moon, ShieldCheck, Sun, UserCog } from "lucide-react";
+import { ChevronRight, CircleCheck, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import Select from "../components/Select";
+import { useNav } from "../components/Shell";
 import { Link } from "react-router";
 import { COUNTRIES, ROLE_LABELS, changePasswordInput, clinicInput, country as countryInfo, type CountryCode } from "@nuhealth/shared";
 import BackupsCard from "../components/BackupsCard";
@@ -167,8 +168,8 @@ export default function Settings() {
 
   const logout = useMutation(trpc.auth.logout.mutationOptions({ onSettled: endSession }));
 
-  // Con agenda, pacientes y caja la barra del teléfono ya está llena: el laboratorio se abre desde aquí.
-  const labInSettings = can("lab.view") && can("agenda.view") && can("patients.view") && can("billing.view");
+  // Las secciones que no caben en la barra del teléfono se abren desde aquí.
+  const { moved } = useNav();
 
   return (
     <>
@@ -194,35 +195,17 @@ export default function Settings() {
               Cerrar sesión
             </Button>
           </Card>
-          {can("users.manage") || can("audit.view") || labInSettings ? (
+          {moved.length ? (
             <Card className="!p-2 lg:hidden">
-              {labInSettings ? (
-                <Link to="/laboratorio" className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
+              {moved.map(({ to, label, icon: Icon }) => (
+                <Link key={to} to={to} className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
                   <span className="grid size-10 place-items-center rounded-full bg-field text-ink-2">
-                    <FlaskConical className="size-[18px]" />
+                    <Icon className="size-[18px]" />
                   </span>
-                  <span className="flex-1 text-[15px] font-medium">Laboratorio</span>
+                  <span className="flex-1 text-[15px] font-medium">{label}</span>
                   <ChevronRight className="size-[18px] text-ink-3" />
                 </Link>
-              ) : null}
-              {can("users.manage") ? (
-                <Link to="/usuarios" className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
-                  <span className="grid size-10 place-items-center rounded-full bg-field text-ink-2">
-                    <UserCog className="size-[18px]" />
-                  </span>
-                  <span className="flex-1 text-[15px] font-medium">Usuarios</span>
-                  <ChevronRight className="size-[18px] text-ink-3" />
-                </Link>
-              ) : null}
-              {can("audit.view") ? (
-                <Link to="/auditoria" className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
-                  <span className="grid size-10 place-items-center rounded-full bg-field text-ink-2">
-                    <ShieldCheck className="size-[18px]" />
-                  </span>
-                  <span className="flex-1 text-[15px] font-medium">Auditoría</span>
-                  <ChevronRight className="size-[18px] text-ink-3" />
-                </Link>
-              ) : null}
+              ))}
             </Card>
           ) : null}
           <Card>

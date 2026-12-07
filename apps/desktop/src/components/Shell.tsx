@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarDays, FlaskConical, LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
+import { CalendarDays, FlaskConical, LayoutGrid, Pill, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@nuhealth/shared";
@@ -29,10 +29,23 @@ const NAV: NavItem[] = [
   { to: "/pacientes", label: "Pacientes", icon: UsersRound, permission: "patients.view" },
   { to: "/caja", label: "Caja", icon: Wallet, permission: "billing.view" },
   { to: "/laboratorio", label: "Laboratorio", icon: FlaskConical, permission: "lab.view", yields: true },
+  { to: "/farmacia", label: "Farmacia", icon: Pill, permission: "pharmacy.view", yields: true },
   { to: "/usuarios", label: "Usuarios", icon: UserCog, permission: "users.manage", desktopOnly: true },
   { to: "/auditoria", label: "Auditoría", icon: ShieldCheck, permission: "audit.view", desktopOnly: true },
   { to: "/ajustes", label: "Ajustes", icon: Settings },
 ];
+
+/**
+ * Secciones a las que puede entrar quien usa la app. En el teléfono caben cinco pestañas:
+ * las que no entran (`moved`) se abren desde Ajustes.
+ */
+export function useNav() {
+  const can = useCan();
+  const items = NAV.filter((item) => !item.permission || can(item.permission));
+  const candidates = items.filter((item) => !item.desktopOnly);
+  const phoneItems = candidates.length > 5 ? candidates.filter((item) => !item.yields) : candidates;
+  return { items, phoneItems, moved: items.filter((item) => !phoneItems.includes(item)) };
+}
 
 export default function Shell() {
   const trpc = useTRPC();
@@ -48,10 +61,7 @@ export default function Shell() {
     window.scrollTo(0, 0);
   }, [pathname]);
 
-  const items = NAV.filter((item) => !item.permission || can(item.permission));
-  // En el teléfono caben cinco pestañas.
-  const phoneCandidates = items.filter((item) => !item.desktopOnly);
-  const phoneItems = phoneCandidates.length > 5 ? phoneCandidates.filter((item) => !item.yields) : phoneCandidates;
+  const { items, phoneItems } = useNav();
   const canSearch = can("patients.view");
 
   const logout = useMutation(trpc.auth.logout.mutationOptions({ onSettled: endSession }));

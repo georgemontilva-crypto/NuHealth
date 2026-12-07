@@ -31,6 +31,7 @@ import type {
   PrescriptionItem,
   Role,
   Sex,
+  StockMovementKind,
   Vitals,
 } from "@nuhealth/shared";
 
@@ -419,4 +420,89 @@ export const labOrderItems = pgTable(
     position: integer("position").notNull().default(0),
   },
   (t) => [index("lab_order_items_idx").on(t.orderId, t.position)],
+);
+
+/* ───────────── Farmacia e inventario ───────────── */
+
+export const products = pgTable("products", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  presentation: text("presentation").notNull().default(""),
+  /** Precio por unidad en la moneda principal; 0 si no se vende. */
+  priceMinor: money("price_minor").notNull().default(0),
+  minStock: integer("min_stock").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Existencia de un producto por lote y vencimiento. La existencia del producto es la suma de sus lotes. */
+export const productLots = pgTable(
+  "product_lots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id),
+    lot: text("lot").notNull().default(""),
+    expiresOn: date("expires_on"),
+    quantity: integer("quantity").notNull().default(0),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("product_lots_idx").on(t.productId, t.expiresOn)],
+);
+
+export const dispensations = pgTable(
+  "dispensations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: serial("number").notNull().unique(),
+    patientId: uuid("patient_id").references(() => patients.id),
+    consultationId: uuid("consultation_id").references(() => consultations.id),
+    chargeId: uuid("charge_id").references(() => charges.id),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("dispensations_created_idx").on(t.createdAt), index("dispensations_patient_idx").on(t.patientId, t.createdAt)],
+);
+
+export const dispensationItems = pgTable(
+  "dispensation_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    dispensationId: uuid("dispensation_id")
+      .notNull()
+      .references(() => dispensations.id),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id),
+    name: text("name").notNull(),
+    quantity: integer("quantity").notNull(),
+    unitPriceMinor: money("unit_price_minor").notNull().default(0),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [index("dispensation_items_idx").on(t.dispensationId, t.position)],
+);
+
+/** Todo lo que entra, sale o se ajusta. Solo se agrega: la base rechaza cambiarlo o borrarlo. */
+export const stockMovements = pgTable(
+  "stock_movements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id),
+    lotId: uuid("lot_id")
+      .notNull()
+      .references(() => productLots.id),
+    kind: text("kind").$type<StockMovementKind>().notNull(),
+    /** Positivo si entra, negativo si sale. */
+    quantity: integer("quantity").notNull(),
+    note: text("note").notNull().default(""),
+    dispensationId: uuid("dispensation_id").references(() => dispensations.id),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("stock_movements_idx").on(t.productId, t.createdAt)],
 );

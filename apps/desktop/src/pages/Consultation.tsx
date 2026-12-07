@@ -14,6 +14,7 @@ import {
   type Vitals,
 } from "@nuhealth/shared";
 import { PatientLab } from "../components/LabOrder";
+import { DispenseRecipeButton } from "../components/PharmacyModals";
 import RecipePrint from "../components/RecipePrint";
 import Select from "../components/Select";
 import { Badge, Button, Card, CardTitle, EmptyState, Field, IconButton, Input, Modal, Notice, Spinner, Textarea } from "../components/ui";
@@ -604,6 +605,9 @@ function ReadView({ c }: { c: Consultation }) {
             >
               {printer.share ? "Imprimir o compartir récipe" : "Imprimir récipe"}
             </Button>
+          ) : null}
+          {signed && c.prescription.length > 0 ? (
+            <DispenseRecipeButton patient={{ id: c.patient.id, name: fullName(c.patient) }} consultationId={c.id} prescription={c.prescription} />
           ) : null}
         </Card>
       ) : null}

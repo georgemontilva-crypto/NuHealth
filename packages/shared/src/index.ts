@@ -3,6 +3,7 @@ import { z } from "zod";
 export * from "./money";
 export * from "./countries";
 export * from "./lab";
+export * from "./pharmacy";
 import { COUNTRY_CODES } from "./countries";
 
 /* ───────────── Roles y permisos ───────────── */
@@ -49,12 +50,15 @@ export const PERMISSIONS = [
   "lab.request",
   "lab.result",
   "lab.manage",
+  "pharmacy.view",
+  "pharmacy.dispense",
+  "pharmacy.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
-  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request"],
+  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request", "pharmacy.view"],
   // Enfermería consulta la historia pero no escribe ni firma consultas.
   enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view"],
   // Cobrar incluye registrar pagos y actualizar la tasa del día; configurar monedas, precios y anular es de administración.
@@ -62,8 +66,8 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request"],
   caja: ["patients.view", "agenda.view", "billing.view", "billing.charge"],
   laboratorio: ["patients.view", "lab.view", "lab.request", "lab.result", "lab.manage"],
-  farmacia: ["patients.view"],
-  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view"],
+  farmacia: ["patients.view", "pharmacy.view", "pharmacy.dispense", "pharmacy.manage"],
+  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view", "pharmacy.view"],
 };
 
 export function can(role: Role, permission: Permission): boolean {
@@ -410,6 +414,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "lab.validated": "Resultados de laboratorio validados",
   "lab.viewed": "Resultados de laboratorio abiertos",
   "lab.voided": "Orden de laboratorio anulada",
+  "pharmacy.product_saved": "Producto de farmacia modificado",
+  "pharmacy.received": "Entrada de inventario",
+  "pharmacy.adjusted": "Ajuste de inventario",
+  "pharmacy.dispensed": "Despacho de farmacia",
   "billing.session_opened": "Turno de caja abierto",
   "billing.session_closed": "Turno de caja cerrado",
   "billing.movement": "Ingreso o retiro de efectivo",
@@ -423,4 +431,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.7.0";
+export const APP_VERSION = "0.8.0";
