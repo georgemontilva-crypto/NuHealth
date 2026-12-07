@@ -12,6 +12,7 @@ import {
   type PaymentMethod,
 } from "@nuhealth/shared";
 import { BillingSettings, CurrencyForm, NewCharge, RateModal } from "../components/BillingModals";
+import CashShift from "../components/CashShift";
 import ChargeDetail, { receiptNo, type BillingConfig } from "../components/ChargeDetail";
 import DatePicker, { todayIso } from "../components/DatePicker";
 import { Badge, Button, Card, CardTitle, EmptyState, Notice, PageHeader, Segmented, Spinner } from "../components/ui";
@@ -123,6 +124,7 @@ function Cashier({ config }: { config: BillingConfig }) {
       />
 
       <div className="grid gap-4">
+        <CashShift config={config} />
         <Rates config={config} onEdit={setRateFor} />
 
         <div className="grid gap-4 lg:grid-cols-12">

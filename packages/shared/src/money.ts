@@ -313,3 +313,34 @@ export const voidChargeInput = z.object({
   id: z.uuid(),
   reason: z.string().trim().min(5, "Explica el motivo de la anulación").max(300, "Máximo 300 caracteres"),
 });
+
+/* ───────────── Turnos de caja ───────────── */
+
+/** Efectivo en una moneda: fondo inicial, lo esperado o lo contado. */
+export const cashCountSchema = z.object({ currency: z.enum(CURRENCY_CODES), amountMinor });
+export type CashCount = z.infer<typeof cashCountSchema>;
+const cashCounts = z
+  .array(cashCountSchema)
+  .max(8)
+  .refine((list) => new Set(list.map((c) => c.currency)).size === list.length, "Hay una moneda repetida");
+
+export const CASH_SESSION_STATUSES = ["abierta", "cerrada"] as const;
+export type CashSessionStatus = (typeof CASH_SESSION_STATUSES)[number];
+
+export const CASH_MOVEMENT_KINDS = ["ingreso", "egreso"] as const;
+export type CashMovementKind = (typeof CASH_MOVEMENT_KINDS)[number];
+export const CASH_MOVEMENT_LABELS: Record<CashMovementKind, string> = { ingreso: "Ingreso de efectivo", egreso: "Retiro de efectivo" };
+
+export const openSessionInput = z.object({ opening: cashCounts.default([]) });
+export const closeSessionInput = z.object({
+  /** Turno a cerrar. Si no se envía, el propio. */
+  id: z.uuid().optional(),
+  counted: cashCounts,
+  notes: shortText(500),
+});
+export const cashMovementInput = z.object({
+  kind: z.enum(CASH_MOVEMENT_KINDS),
+  currency: z.enum(CURRENCY_CODES),
+  amountMinor: amountMinor.min(1, "Escribe el importe"),
+  reason: z.string().trim().min(3, "Escribe el motivo").max(160, "Máximo 160 caracteres"),
+});

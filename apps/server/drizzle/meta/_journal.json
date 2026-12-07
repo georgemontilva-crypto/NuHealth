@@ -36,6 +36,13 @@
       "when": 1796627711915,
       "tag": "0004_caja",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796631736389,
+      "tag": "0005_turnos_de_caja",
+      "breakpoints": true
     }
   ]
 }

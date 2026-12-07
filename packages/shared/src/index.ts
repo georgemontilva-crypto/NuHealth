@@ -399,6 +399,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "billing.payment": "Pago registrado",
   "billing.change": "Vuelto registrado",
   "billing.charge_voided": "Cobro anulado",
+  "billing.session_opened": "Turno de caja abierto",
+  "billing.session_closed": "Turno de caja cerrado",
+  "billing.movement": "Ingreso o retiro de efectivo",
   "backup.enabled": "Respaldos activados",
   "backup.created": "Respaldo creado",
   "backup.failed": "Respaldo fallido",
@@ -409,4 +412,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.5.1";
+export const APP_VERSION = "0.6.0";

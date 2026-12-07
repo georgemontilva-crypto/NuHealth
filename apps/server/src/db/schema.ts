@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   bigserial,
@@ -16,6 +17,9 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   AppointmentStatus,
+  CashCount,
+  CashMovementKind,
+  CashSessionStatus,
   ChargeStatus,
   ConsultationStatus,
   Diagnosis,
@@ -298,7 +302,63 @@ export const payments = pgTable(
     method: text("method").$type<PaymentMethod>().notNull(),
     reference: text("reference").notNull().default(""),
     receivedBy: uuid("received_by").references(() => users.id),
+    /** Turno de caja en el que se recibió, si quien cobró tenía uno abierto. */
+    sessionId: uuid("session_id").references(() => cashSessions.id),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [index("payments_charge_idx").on(t.chargeId, t.createdAt), index("payments_created_idx").on(t.createdAt)],
+  (t) => [
+    index("payments_charge_idx").on(t.chargeId, t.createdAt),
+    index("payments_created_idx").on(t.createdAt),
+    index("payments_session_idx").on(t.sessionId),
+  ],
+);
+
+/**
+ * Turno de caja de una persona: fondo inicial, lo que entra y sale, y el conteo al cerrar.
+ * Cada persona puede tener un solo turno abierto a la vez.
+ */
+export const cashSessions = pgTable(
+  "cash_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: serial("number").notNull().unique(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    status: text("status").$type<CashSessionStatus>().notNull().default("abierta"),
+    /** Efectivo con el que empieza, por moneda. */
+    opening: jsonb("opening").$type<CashCount[]>().notNull(),
+    openedAt: ts("opened_at").notNull().defaultNow(),
+    /** Efectivo que debía haber al cerrar, por moneda. */
+    expected: jsonb("expected").$type<CashCount[]>(),
+    /** Efectivo contado al cerrar, por moneda. */
+    counted: jsonb("counted").$type<CashCount[]>(),
+    closedBy: uuid("closed_by").references(() => users.id),
+    closedAt: ts("closed_at"),
+    notes: text("notes").notNull().default(""),
+  },
+  (t) => [
+    uniqueIndex("cash_sessions_open_uq")
+      .on(t.userId)
+      .where(sql`${t.status} = 'abierta'`),
+    index("cash_sessions_opened_idx").on(t.openedAt),
+  ],
+);
+
+/** Efectivo que entra o sale de la caja sin ser el pago de un cobro (retiros, depósitos, gastos menores). */
+export const cashMovements = pgTable(
+  "cash_movements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => cashSessions.id),
+    kind: text("kind").$type<CashMovementKind>().notNull(),
+    currency: text("currency").notNull(),
+    amountMinor: money("amount_minor").notNull(),
+    reason: text("reason").notNull(),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("cash_movements_idx").on(t.sessionId, t.createdAt)],
 );
