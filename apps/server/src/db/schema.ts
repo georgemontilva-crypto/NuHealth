@@ -24,6 +24,8 @@ import type {
   ConsultationStatus,
   Diagnosis,
   DocType,
+  LabFlag,
+  LabOrderStatus,
   PaymentKind,
   PaymentMethod,
   PrescriptionItem,
@@ -361,4 +363,60 @@ export const cashMovements = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("cash_movements_idx").on(t.sessionId, t.createdAt)],
+);
+
+/* ───────────── Laboratorio ───────────── */
+
+/** Catálogo de exámenes con su unidad y valores de referencia. */
+export const labTests = pgTable("lab_tests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  unit: text("unit").notNull().default(""),
+  reference: text("reference").notNull().default(""),
+  active: boolean("active").notNull().default(true),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Orden de laboratorio. Una vez validada ("lista"), la base rechaza cambiarla. */
+export const labOrders = pgTable(
+  "lab_orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: serial("number").notNull().unique(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    consultationId: uuid("consultation_id").references(() => consultations.id),
+    status: text("status").$type<LabOrderStatus>().notNull().default("solicitada"),
+    notes: text("notes").notNull().default(""),
+    labNotes: text("lab_notes").notNull().default(""),
+    requestedBy: uuid("requested_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    resultedBy: uuid("resulted_by").references(() => users.id),
+    resultedAt: ts("resulted_at"),
+    voidedBy: uuid("voided_by").references(() => users.id),
+    voidedAt: ts("voided_at"),
+    voidReason: text("void_reason"),
+  },
+  (t) => [index("lab_orders_status_idx").on(t.status, t.createdAt), index("lab_orders_patient_idx").on(t.patientId, t.createdAt)],
+);
+
+/** Cada examen de una orden, con copia del nombre, unidad y referencia del momento. */
+export const labOrderItems = pgTable(
+  "lab_order_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => labOrders.id),
+    testId: uuid("test_id").references(() => labTests.id),
+    name: text("name").notNull(),
+    unit: text("unit").notNull().default(""),
+    reference: text("reference").notNull().default(""),
+    result: text("result").notNull().default(""),
+    flag: text("flag").$type<LabFlag>(),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [index("lab_order_items_idx").on(t.orderId, t.position)],
 );

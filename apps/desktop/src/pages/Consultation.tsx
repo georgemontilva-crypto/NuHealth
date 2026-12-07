@@ -13,6 +13,7 @@ import {
   type DiagnosisKind,
   type Vitals,
 } from "@nuhealth/shared";
+import { PatientLab } from "../components/LabOrder";
 import RecipePrint from "../components/RecipePrint";
 import Select from "../components/Select";
 import { Badge, Button, Card, CardTitle, EmptyState, Field, IconButton, Input, Modal, Notice, Spinner, Textarea } from "../components/ui";
@@ -688,6 +689,7 @@ export default function ConsultationPage() {
     <div className="grid gap-4">
       <PatientStrip c={c} />
       {editable ? <Editor key={c.id} c={c} /> : <ReadView c={c} />}
+      <PatientLab patient={{ id: c.patient.id, name: fullName(c.patient) }} consultationId={c.id} />
     </div>
   );
 }

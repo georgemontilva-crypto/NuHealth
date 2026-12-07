@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export * from "./money";
 export * from "./countries";
+export * from "./lab";
 import { COUNTRY_CODES } from "./countries";
 
 /* ───────────── Roles y permisos ───────────── */
@@ -44,18 +45,23 @@ export const PERMISSIONS = [
   "billing.view",
   "billing.charge",
   "billing.manage",
+  "lab.view",
+  "lab.request",
+  "lab.result",
+  "lab.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
-  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit"],
+  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request"],
   // Enfermería consulta la historia pero no escribe ni firma consultas.
-  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view"],
+  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view"],
   // Cobrar incluye registrar pagos y actualizar la tasa del día; configurar monedas, precios y anular es de administración.
-  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge"],
+  // Recepción registra órdenes de laboratorio (pacientes que llegan con una indicación), pero no ve resultados de la historia.
+  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request"],
   caja: ["patients.view", "agenda.view", "billing.view", "billing.charge"],
-  laboratorio: ["patients.view"],
+  laboratorio: ["patients.view", "lab.view", "lab.request", "lab.result", "lab.manage"],
   farmacia: ["patients.view"],
   auditor: ["audit.view", "patients.view", "agenda.view", "billing.view"],
 };
@@ -399,6 +405,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "billing.payment": "Pago registrado",
   "billing.change": "Vuelto registrado",
   "billing.charge_voided": "Cobro anulado",
+  "lab.test_saved": "Examen del catálogo modificado",
+  "lab.requested": "Orden de laboratorio creada",
+  "lab.validated": "Resultados de laboratorio validados",
+  "lab.viewed": "Resultados de laboratorio abiertos",
+  "lab.voided": "Orden de laboratorio anulada",
   "billing.session_opened": "Turno de caja abierto",
   "billing.session_closed": "Turno de caja cerrado",
   "billing.movement": "Ingreso o retiro de efectivo",
@@ -412,4 +423,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.6.0";
+export const APP_VERSION = "0.7.0";

@@ -13,12 +13,17 @@ export const sharesInsteadOfPrinting = () => window.matchMedia("(pointer: coarse
  * El módulo se carga por adelantado para que, al tocar el botón, el menú de compartir se abra
  * en el mismo gesto (los navegadores lo exigen).
  */
-export function usePrintOrShare(build: (pdf: PdfModule) => { blob: Blob; filename: string; title: string }) {
+export function usePrintOrShare(
+  build: (pdf: PdfModule) => { blob: Blob; filename: string; title: string },
+  /** `pdfAlways`: también en computadora se entrega el PDF (se abre en otra pestaña) en vez de imprimir la pantalla. */
+  options: { pdfAlways?: boolean } = {},
+) {
   const loaded = useRef<PdfModule | null>(null);
   const share = sharesInsteadOfPrinting();
+  const usePdf = share || options.pdfAlways === true;
 
   useEffect(() => {
-    if (!share) return;
+    if (!usePdf) return;
     let alive = true;
     void import("./pdf").then((m) => {
       if (alive) loaded.current = m;
@@ -26,13 +31,13 @@ export function usePrintOrShare(build: (pdf: PdfModule) => { blob: Blob; filenam
     return () => {
       alive = false;
     };
-  }, [share]);
+  }, [usePdf]);
 
   const print = () => {
-    if (!share) return window.print();
+    if (!usePdf) return window.print();
     const run = (m: PdfModule) => {
       const { blob, filename, title } = build(m);
-      m.deliverPdf(blob, filename, title);
+      m.deliverPdf(blob, filename, title, share);
     };
     if (loaded.current) run(loaded.current);
     else void import("./pdf").then(run);

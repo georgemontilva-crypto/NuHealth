@@ -28,7 +28,7 @@ const MODULES: { name: string; icon: LucideIcon; stage: string; ready?: boolean 
   { name: "Agenda", icon: CalendarDays, stage: "Disponible", ready: true },
   { name: "Historia clínica", icon: Stethoscope, stage: "Disponible", ready: true },
   { name: "Caja multimoneda", icon: Wallet, stage: "Disponible", ready: true },
-  { name: "Laboratorio", icon: FlaskConical, stage: "Etapa 2" },
+  { name: "Laboratorio", icon: FlaskConical, stage: "Disponible", ready: true },
   { name: "Farmacia", icon: Pill, stage: "Etapa 2" },
   { name: "Hospitalización", icon: BedDouble, stage: "Etapa 3" },
 ];

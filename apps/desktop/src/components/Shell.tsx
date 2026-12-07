@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarDays, LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
+import { CalendarDays, FlaskConical, LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@nuhealth/shared";
@@ -19,6 +19,8 @@ interface NavItem {
   end?: boolean;
   /** Las secciones de administración no van en la barra del teléfono: se abren desde Ajustes. */
   desktopOnly?: boolean;
+  /** Si en el teléfono no caben todas las pestañas, esta es la que cede su lugar (queda en Ajustes). */
+  yields?: boolean;
 }
 
 const NAV: NavItem[] = [
@@ -26,6 +28,7 @@ const NAV: NavItem[] = [
   { to: "/agenda", label: "Agenda", icon: CalendarDays, permission: "agenda.view" },
   { to: "/pacientes", label: "Pacientes", icon: UsersRound, permission: "patients.view" },
   { to: "/caja", label: "Caja", icon: Wallet, permission: "billing.view" },
+  { to: "/laboratorio", label: "Laboratorio", icon: FlaskConical, permission: "lab.view", yields: true },
   { to: "/usuarios", label: "Usuarios", icon: UserCog, permission: "users.manage", desktopOnly: true },
   { to: "/auditoria", label: "Auditoría", icon: ShieldCheck, permission: "audit.view", desktopOnly: true },
   { to: "/ajustes", label: "Ajustes", icon: Settings },
@@ -46,6 +49,9 @@ export default function Shell() {
   }, [pathname]);
 
   const items = NAV.filter((item) => !item.permission || can(item.permission));
+  // En el teléfono caben cinco pestañas.
+  const phoneCandidates = items.filter((item) => !item.desktopOnly);
+  const phoneItems = phoneCandidates.length > 5 ? phoneCandidates.filter((item) => !item.yields) : phoneCandidates;
   const canSearch = can("patients.view");
 
   const logout = useMutation(trpc.auth.logout.mutationOptions({ onSettled: endSession }));
@@ -174,7 +180,7 @@ export default function Shell() {
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
       >
         <div className="mx-auto flex max-w-xl items-stretch justify-around px-2">
-          {items.filter((item) => !item.desktopOnly).map(({ to, label, icon: Icon, end }) => (
+          {phoneItems.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}

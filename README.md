@@ -19,7 +19,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Caja multimoneda: moneda principal y monedas aceptadas por clínica, tasas de cambio, cobros pagados mezclando monedas y métodos, vueltos, recibo imprimible y cierre del día por moneda | Funciona |
 | Métodos de pago según el país y la moneda; recibo y récipe en PDF para compartir desde el teléfono | Funciona |
 | Turnos de caja con arqueo: fondo inicial, ingresos y retiros, conteo al cerrar y diferencia por moneda | Funciona |
-| Catálogo CIE-10 para buscar diagnósticos, factura fiscal | Pendiente |
+| Laboratorio: catálogo de exámenes, órdenes desde la ficha o la consulta, carga y validación de resultados, informe en PDF | Funciona |
+| Farmacia e inventario, catálogo CIE-10 para buscar diagnósticos, factura fiscal | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |

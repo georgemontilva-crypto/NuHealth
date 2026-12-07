@@ -10,6 +10,7 @@ import Billing from "./pages/Billing";
 import Connect from "./pages/Connect";
 import Consultation from "./pages/Consultation";
 import Dashboard from "./pages/Dashboard";
+import Lab from "./pages/Lab";
 import Login from "./pages/Login";
 import PatientDetail from "./pages/PatientDetail";
 import Patients from "./pages/Patients";
@@ -41,6 +42,7 @@ function AppRoutes() {
         {can("agenda.view") ? <Route path="agenda" element={<Agenda />} /> : null}
         {can("records.view") ? <Route path="consultas/:id" element={<Consultation />} /> : null}
         {can("billing.view") ? <Route path="caja" element={<Billing />} /> : null}
+        {can("lab.view") ? <Route path="laboratorio" element={<Lab />} /> : null}
         {can("users.manage") ? <Route path="usuarios" element={<Users />} /> : null}
         {can("audit.view") ? <Route path="auditoria" element={<Audit />} /> : null}
         <Route path="ajustes" element={<Settings />} />

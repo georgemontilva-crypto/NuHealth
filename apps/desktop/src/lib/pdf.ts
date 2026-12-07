@@ -1,5 +1,5 @@
 import { jsPDF } from "jspdf";
-import { PAYMENT_METHOD_LABELS, country as countryInfo, currency as currencyInfo, describeQuote, formatAmount } from "@nuhealth/shared";
+import { LAB_FLAG_LABELS, PAYMENT_METHOD_LABELS, SEX_LABELS, country as countryInfo, currency as currencyInfo, describeQuote, formatAmount } from "@nuhealth/shared";
 import type { Outputs } from "./api";
 import { age, formatDoc, fullName, recordNo } from "./format";
 
@@ -12,6 +12,7 @@ import { age, formatDoc, fullName, recordNo } from "./format";
 type Charge = Outputs["billing"]["get"];
 type Clinic = Outputs["clinic"]["get"];
 type Consultation = Outputs["consultations"]["get"];
+type LabOrder = Outputs["lab"]["get"];
 
 const PAGE_W = 215.9; // carta, en mm
 const PAGE_H = 279.4;
@@ -231,6 +232,64 @@ export function recipePdf(c: Consultation, clinic: Clinic | undefined): Blob {
   return s.blob();
 }
 
+/* ───────────── Informe de laboratorio ───────────── */
+
+export function labReportPdf(order: LabOrder, clinic: Clinic | undefined): Blob {
+  const s = new Sheet();
+  s.down(4).font(15, true).left(clinic?.name ?? "");
+  s.font(13, true).right(`Informe de laboratorio N.º ${String(order.number).padStart(6, "0")}`);
+  s.down(5.5).font(9.5);
+  s.right(longDate(order.resultedAt ?? order.createdAt));
+  const info = clinicLines(clinic);
+  for (const text of info) s.left(text).down(4.3);
+  if (info.length === 0) s.down(4.3);
+  s.down(1).rule(0.5).down(6);
+
+  const years = age(order.patient.birthDate);
+  s.font(10.5);
+  const who = [
+    `Paciente: ${fullName(order.patient)}`,
+    formatDoc(order.patient.docType, order.patient.docNumber),
+    years,
+    order.patient.sex ? SEX_LABELS[order.patient.sex] : "",
+    `Historia N.º ${recordNo(order.patient.recordNumber)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  s.down(s.wrap(who, MARGIN, WIDTH) * s.line);
+  if (order.requestedByName) s.left(`Solicitado por: ${order.requestedByName}`).down(s.line);
+  s.down(4);
+
+  const colResult = MARGIN + 78;
+  const colUnit = MARGIN + 118;
+  const colRef = MARGIN + 140;
+  s.font(10, true).left("Examen").left("Resultado", colResult).left("Unidad", colUnit).left("Referencia", colRef);
+  s.down(2).rule(0.35).down(5.2);
+  for (const item of order.items) {
+    s.room(14).font(10.5);
+    const a = s.wrap(item.name, MARGIN, colResult - MARGIN - 4);
+    const flagged = item.flag && item.flag !== "normal";
+    s.font(10.5, Boolean(flagged));
+    const b = s.wrap(`${item.result}${flagged ? `  (${LAB_FLAG_LABELS[item.flag!]})` : ""}`, colResult, colUnit - colResult - 3);
+    s.font(10.5);
+    const c = s.wrap(item.unit, colUnit, colRef - colUnit - 3);
+    const d = s.wrap(item.reference, colRef, RIGHT - colRef);
+    s.down((Math.max(a, b, c, d) - 1) * s.line + 2.2).rule(0.1).down(5.2);
+  }
+  if (order.labNotes) {
+    s.room(16).down(2).font(10, true).left("Observaciones").down(5).font(10.5);
+    s.down(s.wrap(order.labNotes, MARGIN, WIDTH) * s.line);
+  }
+
+  s.down(16).room(20);
+  s.doc.setLineWidth(0.25);
+  s.doc.line(RIGHT - 70, s.y, RIGHT, s.y);
+  s.down(4.5).font(10, true).center(order.resulter?.fullName ?? "", RIGHT - 35);
+  s.font(9);
+  for (const text of [order.resulter?.specialty ?? "", order.resulter?.professionalId ?? ""].filter(Boolean)) s.down(4).center(text, RIGHT - 35);
+  return s.blob();
+}
+
 /* ───────────── Entrega ───────────── */
 
 /** Nombre de archivo sin caracteres raros. */
@@ -240,7 +299,7 @@ export const pdfName = (text: string) => `${text.replace(/[^\p{L}\p{N} ._-]/gu, 
  * Entrega el PDF: en teléfonos abre el menú de compartir del sistema (imprimir, guardar en archivos, WhatsApp…);
  * donde no existe, lo abre en otra pestaña o lo descarga.
  */
-export function deliverPdf(blob: Blob, filename: string, title: string): void {
+export function deliverPdf(blob: Blob, filename: string, title: string, share = true): void {
   const open = () => {
     const url = URL.createObjectURL(blob);
     if (!window.open(url, "_blank")) {
@@ -254,7 +313,7 @@ export function deliverPdf(blob: Blob, filename: string, title: string): void {
     setTimeout(() => URL.revokeObjectURL(url), 120_000);
   };
   const file = new File([blob], filename, { type: "application/pdf" });
-  if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+  if (share && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
     navigator.share({ files: [file], title }).catch((error: unknown) => {
       // Cerrar el menú sin elegir nada no es un error.
       if (!(error instanceof DOMException && error.name === "AbortError")) open();

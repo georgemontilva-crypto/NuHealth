@@ -1,4 +1,5 @@
 import HistoryCard from "../components/HistoryCard";
+import { PatientLab } from "../components/LabOrder";
 import PatientCharges from "../components/PatientCharges";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, Mail, MapPin, Pencil, Phone, TriangleAlert, UserRound } from "lucide-react";
@@ -146,6 +147,7 @@ export default function PatientDetail() {
             </p>
           </Card>
           <HistoryCard patientId={p.id} />
+          <PatientLab patient={{ id: p.id, name: fullName(p) }} />
           <PatientCharges patientId={p.id} />
         </div>
       </div>

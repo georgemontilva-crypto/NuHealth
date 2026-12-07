@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronRight, CircleCheck, LogOut, Monitor, Moon, ShieldCheck, Sun, UserCog } from "lucide-react";
+import { ChevronRight, CircleCheck, FlaskConical, LogOut, Monitor, Moon, ShieldCheck, Sun, UserCog } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import Select from "../components/Select";
 import { Link } from "react-router";
@@ -167,6 +167,9 @@ export default function Settings() {
 
   const logout = useMutation(trpc.auth.logout.mutationOptions({ onSettled: endSession }));
 
+  // Con agenda, pacientes y caja la barra del teléfono ya está llena: el laboratorio se abre desde aquí.
+  const labInSettings = can("lab.view") && can("agenda.view") && can("patients.view") && can("billing.view");
+
   return (
     <>
       <PageHeader title="Ajustes" />
@@ -191,8 +194,17 @@ export default function Settings() {
               Cerrar sesión
             </Button>
           </Card>
-          {can("users.manage") || can("audit.view") ? (
+          {can("users.manage") || can("audit.view") || labInSettings ? (
             <Card className="!p-2 lg:hidden">
+              {labInSettings ? (
+                <Link to="/laboratorio" className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
+                  <span className="grid size-10 place-items-center rounded-full bg-field text-ink-2">
+                    <FlaskConical className="size-[18px]" />
+                  </span>
+                  <span className="flex-1 text-[15px] font-medium">Laboratorio</span>
+                  <ChevronRight className="size-[18px] text-ink-3" />
+                </Link>
+              ) : null}
               {can("users.manage") ? (
                 <Link to="/usuarios" className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
                   <span className="grid size-10 place-items-center rounded-full bg-field text-ink-2">
