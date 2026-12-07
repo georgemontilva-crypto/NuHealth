@@ -4,6 +4,8 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
   type TextareaHTMLAttributes,
+  createContext,
+  useContext,
   useEffect,
   useId,
 } from "react";
@@ -178,12 +180,17 @@ export function Notice({ children }: { children: ReactNode }) {
 export const CONTROL =
   "w-full rounded-2xl bg-field px-4 text-[15px] text-ink outline-none ring-1 ring-transparent transition placeholder:text-ink-3 focus:bg-surface focus:ring-ink disabled:opacity-60";
 
-export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={cn(CONTROL, "h-12", className)} {...rest} />;
+/** Identificador que une la etiqueta de un `Field` con su campo de texto. */
+const FieldContext = createContext<string | undefined>(undefined);
+
+export function Input({ className, id, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  const fieldId = useContext(FieldContext);
+  return <input id={id ?? fieldId} className={cn(CONTROL, "h-12", className)} {...rest} />;
 }
 
-export function Textarea({ className, rows = 3, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea rows={rows} className={cn(CONTROL, "resize-y py-3 leading-relaxed", className)} {...rest} />;
+export function Textarea({ className, rows = 3, id, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const fieldId = useContext(FieldContext);
+  return <textarea id={id ?? fieldId} rows={rows} className={cn(CONTROL, "resize-y py-3 leading-relaxed", className)} {...rest} />;
 }
 
 export function Field({
@@ -199,10 +206,16 @@ export function Field({
   className?: string;
   children: ReactNode;
 }) {
+  const id = useId();
+  // La etiqueta NO envuelve al campo. Si lo envolviera, Safari (y todo navegador en iPhone) reenvía
+  // cada toque al primer botón de adentro: al elegir un paciente pulsaba solo "Cambiar de paciente"
+  // y lo quitaba, y al abrir el calendario sacaba el teclado.
   return (
-    <label className={cn("block", className)}>
-      <span className="mb-1.5 block text-[13px] font-medium text-ink-2">{label}</span>
-      {children}
+    <div className={cn("block", className)}>
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-ink-2">
+        {label}
+      </label>
+      <FieldContext.Provider value={id}>{children}</FieldContext.Provider>
       {error ? (
         <span role="alert" data-field-error className="mt-1.5 flex items-center gap-1.5 text-[13px] font-medium text-ink">
           <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
@@ -211,7 +224,7 @@ export function Field({
       ) : hint ? (
         <span className="mt-1.5 block text-[13px] text-ink-3">{hint}</span>
       ) : null}
-    </label>
+    </div>
   );
 }
 
@@ -347,7 +360,7 @@ export const autoFocusOnDesktop = typeof window !== "undefined" && !window.match
 /** Lleva la vista y el foco al primer campo con error de un formulario. */
 export function focusFirstError(form: HTMLElement | null) {
   const error = form?.querySelector("[data-field-error]");
-  const field = error?.closest("label");
+  const field = error?.parentElement;
   field?.scrollIntoView({ block: "center", behavior: "smooth" });
   field?.querySelector<HTMLElement>("input, textarea, button")?.focus({ preventScroll: true });
 }

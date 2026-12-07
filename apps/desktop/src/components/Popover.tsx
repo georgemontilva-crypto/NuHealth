@@ -64,24 +64,40 @@ export function Popover({ open, onClose, anchor, children, matchWidth, title, cl
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    // "pointerdown" y no "mousedown": en iPhone un toque sobre una zona sin acción no genera eventos de ratón.
+    const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (panel.current?.contains(target) || anchor.current?.contains(target)) return;
       onClose();
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    // Escape cierra solo este panel, no la ventana que tenga debajo.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, [open, onClose, anchor]);
 
   if (!open) return null;
 
   if (phone) {
     return createPortal(
-      <div className="fixed inset-0 z-[70] flex animate-fade items-end bg-black/45 backdrop-blur-sm">
+      <div
+        className="fixed inset-0 z-[70] flex animate-fade cursor-pointer items-end bg-black/45 backdrop-blur-sm"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
         <div
           ref={panel}
           className={cn(
-            "max-h-[75dvh] w-full animate-rise overflow-y-auto overscroll-contain rounded-t-card bg-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]",
+            "max-h-[75dvh] w-full animate-rise cursor-auto overflow-y-auto overscroll-contain rounded-t-card bg-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]",
             className,
             "!w-full",
           )}
