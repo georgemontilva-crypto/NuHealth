@@ -633,7 +633,7 @@ function ReadView({ c }: { c: Consultation }) {
 
       {signed && c.signedAt ? (
         <p className="px-2 text-[13px] text-ink-3">
-          Firmada por {c.doctor.fullName} el {formatDateTime(c.signedAt)}.
+          Firmada por {c.doctor.fullName} · {formatDateTime(c.signedAt)}
         </p>
       ) : null}
 
