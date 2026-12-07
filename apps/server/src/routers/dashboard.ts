@@ -1,6 +1,6 @@
-import { and, count, desc, eq, gte } from "drizzle-orm";
-import { can } from "@nuhealth/shared";
-import { auditLog, patients, users } from "../db/schema";
+import { and, asc, count, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { BUSY_APPOINTMENT_STATUSES, can } from "@nuhealth/shared";
+import { appointments, auditLog, patients, users } from "../db/schema";
 import { getBackupSettings, isOverdue, readBackupKey } from "../lib/backup";
 import { licenseStatus } from "../lib/license";
 import { authedProcedure, licenseDeps, router } from "../trpc";
@@ -72,6 +72,36 @@ export const dashboardRouter = router({
         .limit(6);
     }
 
+    // Citas de hoy: cuántas hay y cuáles siguen pendientes.
+    let appointmentsToday: number | null = null;
+    let upcoming: { id: string; startsAt: Date; status: string; firstName: string; lastName: string; doctor: string }[] = [];
+    if (can(user.role, "agenda.view")) {
+      const tomorrow = new Date(today);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const todayBusy = and(
+        gte(appointments.startsAt, today),
+        lt(appointments.startsAt, tomorrow),
+        inArray(appointments.status, [...BUSY_APPOINTMENT_STATUSES]),
+      );
+      const [todayRow] = await db.select({ n: count() }).from(appointments).where(todayBusy);
+      appointmentsToday = todayRow?.n ?? 0;
+      upcoming = await db
+        .select({
+          id: appointments.id,
+          startsAt: appointments.startsAt,
+          status: appointments.status,
+          firstName: patients.firstName,
+          lastName: patients.lastName,
+          doctor: users.fullName,
+        })
+        .from(appointments)
+        .innerJoin(patients, eq(patients.id, appointments.patientId))
+        .innerJoin(users, eq(users.id, appointments.doctorId))
+        .where(and(todayBusy, inArray(appointments.status, ["programada", "confirmada", "en_espera"])))
+        .orderBy(asc(appointments.startsAt))
+        .limit(5);
+    }
+
     const backupSettings = await getBackupSettings(db);
     const backupsEnabled = readBackupKey(ctx.config.dataDir) !== null;
     const license = await licenseStatus(db, licenseDeps(ctx));
@@ -83,6 +113,8 @@ export const dashboardRouter = router({
         overdue: backupsEnabled && isOverdue(backupSettings),
       },
       license: { state: license.state, readOnly: license.readOnly, daysLeft: license.daysLeft },
+      appointmentsToday,
+      upcoming,
       patientsTotal: totalRow?.n ?? 0,
       patientsThisMonth: monthRow?.n ?? 0,
       activeUsers: usersRow?.n ?? 0,

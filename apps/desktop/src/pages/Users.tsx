@@ -1,18 +1,21 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { KeyRound, Lock, Plus, UserCog } from "lucide-react";
+import { KeyRound, Lock, Plus, Stethoscope, UserCog } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { ROLES, ROLE_LABELS, passwordSchema, userCreateInput, type Role } from "@nuhealth/shared";
 import PasswordInput from "../components/PasswordInput";
-import { Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, Notice, PageHeader, Select, Spinner, Switch } from "../components/ui";
+import Select from "../components/Select";
+import { Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, Notice, PageHeader, Spinner, Switch, autoFocusOnDesktop } from "../components/ui";
 import { errorMessage, queryClient, useTRPC, type Outputs } from "../lib/api";
 import { initials, timeAgo } from "../lib/format";
 import { useSession } from "../lib/session";
 
 type User = Outputs["users"]["list"][number];
 
+const ROLE_OPTIONS = ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }));
+
 function NewUser({ onClose }: { onClose: () => void }) {
   const trpc = useTRPC();
-  const [form, setForm] = useState({ fullName: "", username: "", role: "recepcion" as Role, password: "" });
+  const [form, setForm] = useState({ fullName: "", username: "", role: "recepcion" as Role, password: "", specialty: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useMutation(
     trpc.users.create.mutationOptions({
@@ -43,20 +46,19 @@ function NewUser({ onClose }: { onClose: () => void }) {
     <Modal title="Nuevo usuario" subtitle="Cada persona entra con su propia cuenta." onClose={onClose} size="sm">
       <form onSubmit={submit} noValidate className="space-y-4">
         <Field label="Nombre completo" error={errors.fullName}>
-          <Input value={form.fullName} onChange={set("fullName")} autoFocus autoComplete="off" />
+          <Input value={form.fullName} onChange={set("fullName")} autoFocus={autoFocusOnDesktop} autoComplete="off" />
         </Field>
         <Field label="Usuario" error={errors.username}>
           <Input value={form.username} onChange={set("username")} autoCapitalize="none" spellCheck={false} autoComplete="off" />
         </Field>
         <Field label="Rol">
-          <Select value={form.role} onChange={set("role")}>
-            {ROLES.map((role) => (
-              <option key={role} value={role}>
-                {ROLE_LABELS[role]}
-              </option>
-            ))}
-          </Select>
+          <Select label="Rol" value={form.role} onChange={(role) => setForm((f) => ({ ...f, role }))} options={ROLE_OPTIONS} />
         </Field>
+        {form.role === "medico" ? (
+          <Field label="Especialidad" hint="Opcional. Los médicos aparecen en la agenda para asignarles citas.">
+            <Input value={form.specialty} onChange={set("specialty")} autoComplete="off" />
+          </Field>
+        ) : null}
         <Field label="Contraseña inicial" error={errors.password} hint="Mínimo 10 caracteres, con letras y números.">
           <PasswordInput value={form.password} onChange={set("password")} autoComplete="new-password" />
         </Field>
@@ -124,7 +126,7 @@ export default function Users() {
     <>
       <PageHeader
         title="Usuarios"
-        subtitle="Cada rol ve solo los módulos que necesita."
+        subtitle="Cada rol ve solo los módulos que necesita. El estetoscopio marca a quién se le pueden asignar citas."
         actions={
           <Button onClick={() => setCreating(true)} icon={<Plus className="size-[18px]" />}>
             Nuevo usuario
@@ -163,22 +165,25 @@ export default function Users() {
                       ) : null}
                     </p>
                     <p className="truncate text-[13px] text-ink-3">
-                      @{user.username} · {user.lastLoginAt ? `último ingreso ${timeAgo(user.lastLoginAt)}` : "nunca ha ingresado"}
+                      @{user.username}
+                      {user.attends ? ` · ${user.specialty || "atiende pacientes"}` : ""} · {user.lastLoginAt ? `último ingreso ${timeAgo(user.lastLoginAt)}` : "nunca ha ingresado"}
                     </p>
                   </div>
                   <div className="flex w-full items-center gap-2 sm:w-auto">
                     <Select
+                      label={`Rol de ${user.fullName}`}
                       value={user.role}
-                      onChange={(e) => update.mutate({ id: user.id, role: e.target.value as Role })}
-                      aria-label={`Rol de ${user.fullName}`}
-                      className="!h-11 flex-1 sm:w-44 sm:flex-none"
+                      onChange={(role) => update.mutate({ id: user.id, role })}
+                      options={ROLE_OPTIONS}
+                      className="!h-11 min-w-0 flex-1 sm:w-44 sm:flex-none"
+                    />
+                    <IconButton
+                      label={user.attends ? `${user.fullName} atiende pacientes. Tocar para quitarlo de la agenda` : `Marcar que ${user.fullName} atiende pacientes`}
+                      active={user.attends}
+                      onClick={() => update.mutate({ id: user.id, attends: !user.attends })}
                     >
-                      {ROLES.map((role) => (
-                        <option key={role} value={role}>
-                          {ROLE_LABELS[role]}
-                        </option>
-                      ))}
-                    </Select>
+                      <Stethoscope className="size-[18px]" />
+                    </IconButton>
                     <IconButton label={`Restablecer contraseña de ${user.fullName}`} onClick={() => setResetting(user)}>
                       <KeyRound className="size-[18px]" />
                     </IconButton>

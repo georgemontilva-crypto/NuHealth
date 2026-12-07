@@ -1,10 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
 import { CircleCheck, Upload } from "lucide-react";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { setupInput } from "@nuhealth/shared";
 import AuthLayout from "../components/AuthLayout";
 import PasswordInput from "../components/PasswordInput";
-import { Button, Field, Input, Notice, Segmented } from "../components/ui";
+import { Button, Field, Input, Notice, Segmented, autoFocusOnDesktop, focusFirstError } from "../components/ui";
 import { errorMessage, queryClient, restoreFromFile, tokenStore, useTRPC } from "../lib/api";
 import { formatBytes } from "../lib/format";
 
@@ -15,6 +15,13 @@ function NewClinic() {
   const trpc = useTRPC();
   const [form, setForm] = useState({ clinicName: "", fullName: "", username: "", password: "", confirm: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [attempt, setAttempt] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Tras un intento fallido, lleva a la persona al primer campo con error.
+  useEffect(() => {
+    if (attempt > 0) focusFirstError(formRef.current);
+  }, [attempt]);
 
   const setup = useMutation(
     trpc.system.setup.mutationOptions({
@@ -41,12 +48,13 @@ function NewClinic() {
     if (form.password !== form.confirm) next.confirm = "Las contraseñas no coinciden";
     setErrors(next);
     if (parsed.success && Object.keys(next).length === 0) setup.mutate(parsed.data);
+    else setAttempt((n) => n + 1);
   };
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4" noValidate>
+    <form ref={formRef} onSubmit={onSubmit} className="space-y-4" noValidate>
       <Field label="Nombre de la clínica" error={errors.clinicName}>
-        <Input value={form.clinicName} onChange={set("clinicName")} autoFocus placeholder="Centro Médico…" />
+        <Input value={form.clinicName} onChange={set("clinicName")} autoFocus={autoFocusOnDesktop} placeholder="Centro Médico…" />
       </Field>
       <Field label="Tu nombre completo" error={errors.fullName}>
         <Input value={form.fullName} onChange={set("fullName")} autoComplete="name" />
@@ -60,6 +68,7 @@ function NewClinic() {
       <Field label="Repite la contraseña" error={errors.confirm}>
         <PasswordInput value={form.confirm} onChange={set("confirm")} autoComplete="new-password" />
       </Field>
+      {Object.keys(errors).length > 0 ? <Notice>Falta corregir los campos marcados arriba.</Notice> : null}
       {setup.isError ? <Notice>{errorMessage(setup.error)}</Notice> : null}
       <Button type="submit" size="lg" className="w-full" loading={setup.isPending}>
         Crear y entrar

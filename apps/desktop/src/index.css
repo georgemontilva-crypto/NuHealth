@@ -54,6 +54,12 @@
     height: 100%;
   }
 
+  html {
+    /* El teléfono no debe agrandar el texto por su cuenta al girar la pantalla. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     background: var(--nh-canvas);
     color: var(--nh-ink);
@@ -63,6 +69,39 @@
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
     text-rendering: optimizeLegibility;
+    /* Sin desplazamiento lateral ni rebote que mueva las barras fijas. */
+    overflow-x: clip;
+    overscroll-behavior-y: none;
+  }
+
+  /*
+    iPhone agranda la pantalla al enfocar un campo con letra menor de 16 px y deja la página
+    descuadrada. En pantallas táctiles todos los campos usan 16 px.
+  */
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+
+  /* El autocompletado del navegador conserva los colores del diseño. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill {
+    -webkit-text-fill-color: var(--nh-ink);
+    caret-color: var(--nh-ink);
+    -webkit-box-shadow: 0 0 0 1000px var(--nh-field) inset;
+    transition: background-color 99999s ease-out;
+  }
+
+  a,
+  button,
+  [role="button"],
+  [role="option"] {
+    touch-action: manipulation;
   }
 
   ::selection {
@@ -145,5 +184,13 @@
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Una celda de cuadrícula nunca debe ensanchar la página: sin esto, un texto largo sin cortes
+   empuja la columna más allá de la pantalla del teléfono. */
+@layer base {
+  :where(.grid) > * {
+    min-width: 0;
   }
 }

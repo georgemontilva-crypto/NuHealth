@@ -3,7 +3,6 @@ import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
   useEffect,
   useId,
@@ -17,7 +16,8 @@ export function cn(...parts: (string | false | null | undefined)[]): string {
 /* ───────────── Botones ───────────── */
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost";
+  /** `secondary` va dentro de tarjetas; `surface` va sobre el fondo de la página. */
+  variant?: "primary" | "secondary" | "surface" | "ghost";
   size?: "sm" | "md" | "lg";
   loading?: boolean;
   icon?: ReactNode;
@@ -46,6 +46,7 @@ export function Button({
   const variants = {
     primary: onInvert ? "bg-on-invert text-invert hover:opacity-90" : "bg-invert text-on-invert hover:opacity-85",
     secondary: "bg-field text-ink hover:bg-line",
+    surface: "bg-surface text-ink hover:opacity-80",
     ghost: "text-ink hover:bg-field",
   };
   return (
@@ -173,7 +174,8 @@ export function Notice({ children }: { children: ReactNode }) {
 
 /* ───────────── Formularios ───────────── */
 
-const CONTROL =
+/** Aspecto común de todos los campos de formulario. */
+export const CONTROL =
   "w-full rounded-2xl bg-field px-4 text-[15px] text-ink outline-none ring-1 ring-transparent transition placeholder:text-ink-3 focus:bg-surface focus:ring-ink disabled:opacity-60";
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
@@ -182,22 +184,6 @@ export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputEleme
 
 export function Textarea({ className, rows = 3, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea rows={rows} className={cn(CONTROL, "resize-y py-3 leading-relaxed", className)} {...rest} />;
-}
-
-export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      className={cn(
-        CONTROL,
-        "h-12 appearance-none bg-[length:16px] bg-[right_1rem_center] bg-no-repeat pr-10",
-        "bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")]",
-        className,
-      )}
-      {...rest}
-    >
-      {children}
-    </select>
-  );
 }
 
 export function Field({
@@ -218,7 +204,7 @@ export function Field({
       <span className="mb-1.5 block text-[13px] font-medium text-ink-2">{label}</span>
       {children}
       {error ? (
-        <span role="alert" className="mt-1.5 flex items-center gap-1.5 text-[13px] font-medium text-ink">
+        <span role="alert" data-field-error className="mt-1.5 flex items-center gap-1.5 text-[13px] font-medium text-ink">
           <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
           {error}
         </span>
@@ -275,7 +261,7 @@ export function Segmented<T extends string>({
           aria-checked={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            "inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-full px-4 text-[13px] font-medium transition sm:flex-none",
+            "inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-2 text-[13px] font-medium transition sm:flex-none sm:gap-2 sm:px-4",
             value === option.value ? "bg-surface text-ink shadow-sm" : "text-ink-2 hover:text-ink",
           )}
         >
@@ -348,9 +334,20 @@ export function Modal({
             <X className="size-5" />
           </IconButton>
         </header>
-        <div className="overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 sm:px-7 sm:pb-7">{children}</div>
+        <div className="overflow-y-auto overscroll-contain px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 sm:px-7 sm:pb-7">{children}</div>
       </div>
     </div>,
     document.body,
   );
+}
+
+/** En pantallas táctiles no se enfoca el primer campo al abrir: evita que el teclado tape el formulario. */
+export const autoFocusOnDesktop = typeof window !== "undefined" && !window.matchMedia("(pointer: coarse)").matches;
+
+/** Lleva la vista y el foco al primer campo con error de un formulario. */
+export function focusFirstError(form: HTMLElement | null) {
+  const error = form?.querySelector("[data-field-error]");
+  const field = error?.closest("label");
+  field?.scrollIntoView({ block: "center", behavior: "smooth" });
+  field?.querySelector<HTMLElement>("input, textarea, button")?.focus({ preventScroll: true });
 }

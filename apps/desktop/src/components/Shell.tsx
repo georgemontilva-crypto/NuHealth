@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react";
+import { CalendarDays, LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@nuhealth/shared";
@@ -17,13 +17,16 @@ interface NavItem {
   icon: LucideIcon;
   permission?: Permission;
   end?: boolean;
+  /** Las secciones de administración no van en la barra del teléfono: se abren desde Ajustes. */
+  desktopOnly?: boolean;
 }
 
 const NAV: NavItem[] = [
   { to: "/", label: "Inicio", icon: LayoutGrid, end: true },
+  { to: "/agenda", label: "Agenda", icon: CalendarDays, permission: "agenda.view" },
   { to: "/pacientes", label: "Pacientes", icon: UsersRound, permission: "patients.view" },
-  { to: "/usuarios", label: "Usuarios", icon: UserCog, permission: "users.manage" },
-  { to: "/auditoria", label: "Auditoría", icon: ShieldCheck, permission: "audit.view" },
+  { to: "/usuarios", label: "Usuarios", icon: UserCog, permission: "users.manage", desktopOnly: true },
+  { to: "/auditoria", label: "Auditoría", icon: ShieldCheck, permission: "audit.view", desktopOnly: true },
   { to: "/ajustes", label: "Ajustes", icon: Settings },
 ];
 
@@ -103,7 +106,7 @@ export default function Shell() {
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Buscar paciente"
                   aria-label="Buscar paciente"
-                  className="h-12 w-full rounded-full bg-surface pl-11 pr-5 text-[15px] outline-none ring-1 ring-transparent transition placeholder:text-ink-3 focus:ring-ink"
+                  className="h-12 w-full min-w-0 rounded-full bg-surface pl-11 pr-5 text-[15px] outline-none ring-1 ring-transparent transition placeholder:text-ink-3 focus:ring-ink"
                 />
               </form>
             ) : (
@@ -170,7 +173,7 @@ export default function Shell() {
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
       >
         <div className="mx-auto flex max-w-xl items-stretch justify-around px-2">
-          {items.map(({ to, label, icon: Icon, end }) => (
+          {items.filter((item) => !item.desktopOnly).map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}

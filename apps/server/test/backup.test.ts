@@ -4,7 +4,7 @@ import path from "node:path";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
-import { clinic, patients, users } from "../src/db/schema";
+import { clinic, patients } from "../src/db/schema";
 import { audit, verifyChain } from "../src/lib/audit";
 import {
   BACKUP_TABLES,
@@ -253,10 +253,12 @@ describe("restaurar", () => {
     const old = await freshEnv({}, oldFolder);
     const { db } = old.database;
     await db.insert(clinic).values({ id: 1, name: "Clínica Antigua" });
-    const [admin] = await db
-      .insert(users)
-      .values({ username: "vieja", fullName: "Admin Antigua", role: "admin", passwordHash: await hashPassword(ADMIN.password) })
-      .returning({ id: users.id, username: users.username });
+    // Con SQL directo: la tabla de usuarios de esa versión no tenía las columnas que se agregaron después.
+    const inserted = await db.execute<{ id: string; username: string }>(
+      sql`insert into users (username, full_name, role, password_hash)
+          values ('vieja', 'Admin Antigua', 'admin', ${await hashPassword(ADMIN.password)}) returning id, username`,
+    );
+    const admin = inserted.rows[0]!;
     await db.insert(patients).values({ docType: "V", docNumber: "111", firstName: "Paciente", lastName: "Antiguo" });
     await db.transaction((tx) => audit(tx, { user: admin, action: "patient.created", entity: "patient" }));
 
@@ -270,7 +272,7 @@ describe("restaurar", () => {
     const tables = await target.database.db.execute<{ tablename: string }>(
       sql`select tablename from pg_tables where schemaname = 'public'`,
     );
-    expect(tables.rows.map((r) => r.tablename)).toContain("settings");
+    expect(tables.rows.map((r) => r.tablename)).toEqual(expect.arrayContaining(["settings", "appointments"]));
 
     const { token } = await (await target.callerFor()).auth.login({ username: "vieja", password: ADMIN.password });
     const api = await target.callerFor(token);

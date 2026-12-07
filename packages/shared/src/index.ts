@@ -33,18 +33,20 @@ export const PERMISSIONS = [
   "patients.edit",
   "backups.manage",
   "license.manage",
+  "agenda.view",
+  "agenda.edit",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
-  medico: ["patients.view", "patients.edit"],
-  enfermeria: ["patients.view", "patients.edit"],
-  recepcion: ["patients.view", "patients.edit"],
-  caja: ["patients.view"],
+  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit"],
+  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit"],
+  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit"],
+  caja: ["patients.view", "agenda.view"],
   laboratorio: ["patients.view"],
   farmacia: ["patients.view"],
-  auditor: ["audit.view", "patients.view"],
+  auditor: ["audit.view", "patients.view", "agenda.view"],
 };
 
 export function can(role: Role, permission: Permission): boolean {
@@ -70,7 +72,25 @@ export const passwordSchema = z
   .regex(/[A-Za-zÁÉÍÓÚáéíóúÑñ]/, "Debe incluir al menos una letra")
   .regex(/[0-9]/, "Debe incluir al menos un número");
 
-export const fullNameSchema = z.string().trim().min(3, "Escribe el nombre completo").max(120);
+const PARTICLES = new Set(["de", "del", "la", "las", "los", "y", "da", "do", "dos", "van", "von"]);
+
+/**
+ * Pone mayúscula inicial a las palabras escritas todo en minúsculas ("jorge torres" → "Jorge Torres").
+ * No toca las que ya traen mayúsculas ni las partículas ("María de la Cruz").
+ */
+export function tidyName(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, i) => {
+      if (word !== word.toLowerCase()) return word;
+      if (i > 0 && PARTICLES.has(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(" ");
+}
+
+export const fullNameSchema = z.string().trim().min(3, "Escribe el nombre completo").max(120).transform(tidyName);
 
 /* ───────────── Configuración inicial y sesión ───────────── */
 
@@ -99,6 +119,9 @@ export const userCreateInput = z.object({
   username: usernameSchema,
   role: z.enum(ROLES),
   password: passwordSchema,
+  /** Atiende pacientes: aparece como profesional en la agenda. Por defecto, sí para el rol médico. */
+  attends: z.boolean().optional(),
+  specialty: optionalText(80),
 });
 
 export const userUpdateInput = z.object({
@@ -106,6 +129,8 @@ export const userUpdateInput = z.object({
   fullName: fullNameSchema.optional(),
   role: z.enum(ROLES).optional(),
   active: z.boolean().optional(),
+  attends: z.boolean().optional(),
+  specialty: z.string().trim().max(80).optional(),
 });
 
 export const userResetPasswordInput = z.object({
@@ -145,8 +170,8 @@ export const patientInput = z
   .object({
     docType: z.enum(DOC_TYPES),
     docNumber: optionalText(20),
-    firstName: z.string().trim().min(1, "Escribe el nombre").max(80),
-    lastName: z.string().trim().min(1, "Escribe el apellido").max(80),
+    firstName: z.string().trim().min(1, "Escribe el nombre").max(80).transform(tidyName),
+    lastName: z.string().trim().min(1, "Escribe el apellido").max(80).transform(tidyName),
     birthDate: z
       .string()
       .trim()
@@ -171,6 +196,32 @@ export const patientInput = z
   });
 export type PatientInput = z.infer<typeof patientInput>;
 export type PatientFormValues = z.input<typeof patientInput>;
+
+/* ───────────── Agenda ───────────── */
+
+export const APPOINTMENT_STATUSES = ["programada", "confirmada", "en_espera", "atendida", "no_asistio", "cancelada"] as const;
+export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
+export const APPOINTMENT_STATUS_LABELS: Record<AppointmentStatus, string> = {
+  programada: "Programada",
+  confirmada: "Confirmada",
+  en_espera: "En espera",
+  atendida: "Atendida",
+  no_asistio: "No asistió",
+  cancelada: "Cancelada",
+};
+/** Estados que ocupan el horario del profesional. */
+export const BUSY_APPOINTMENT_STATUSES: readonly AppointmentStatus[] = ["programada", "confirmada", "en_espera", "atendida"];
+export const APPOINTMENT_DURATIONS = [15, 20, 30, 45, 60, 90, 120] as const;
+
+export const appointmentInput = z.object({
+  patientId: z.uuid("Elige un paciente"),
+  doctorId: z.uuid("Elige el profesional"),
+  startsAt: z.date("Elige la fecha y la hora"),
+  durationMinutes: z.number().int().min(5).max(480),
+  reason: optionalText(200),
+  notes: optionalText(1000),
+});
+export type AppointmentInput = z.infer<typeof appointmentInput>;
 
 /* ───────────── Respaldos ───────────── */
 
@@ -240,6 +291,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "patient.created": "Paciente registrado",
   "patient.updated": "Paciente modificado",
   "patient.viewed": "Ficha de paciente consultada",
+  "appointment.created": "Cita creada",
+  "appointment.updated": "Cita modificada",
+  "appointment.status": "Estado de cita cambiado",
   "backup.enabled": "Respaldos activados",
   "backup.created": "Respaldo creado",
   "backup.failed": "Respaldo fallido",
@@ -250,4 +304,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.2.0";
+export const APP_VERSION = "0.3.0";

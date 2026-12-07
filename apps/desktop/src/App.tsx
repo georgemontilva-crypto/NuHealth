@@ -4,6 +4,7 @@ import { LogoMark } from "./components/Logo";
 import Shell from "./components/Shell";
 import { useToken, useTRPC } from "./lib/api";
 import { SessionProvider, useCan } from "./lib/session";
+import Agenda from "./pages/Agenda";
 import Audit from "./pages/Audit";
 import Connect from "./pages/Connect";
 import Dashboard from "./pages/Dashboard";
@@ -35,6 +36,7 @@ function AppRoutes() {
             <Route path="pacientes/:id" element={<PatientDetail />} />
           </>
         ) : null}
+        {can("agenda.view") ? <Route path="agenda" element={<Agenda />} /> : null}
         {can("users.manage") ? <Route path="usuarios" element={<Users />} /> : null}
         {can("audit.view") ? <Route path="auditoria" element={<Audit />} /> : null}
         <Route path="ajustes" element={<Settings />} />

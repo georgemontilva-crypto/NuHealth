@@ -12,7 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DocType, Role, Sex } from "@nuhealth/shared";
+import type { AppointmentStatus, DocType, Role, Sex } from "@nuhealth/shared";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -34,6 +34,9 @@ export const users = pgTable("users", {
   role: text("role").$type<Role>().notNull(),
   passwordHash: text("password_hash").notNull(),
   active: boolean("active").notNull().default(true),
+  /** Atiende pacientes: se le pueden asignar citas. */
+  attends: boolean("attends").notNull().default(false),
+  specialty: text("specialty"),
   failedAttempts: integer("failed_attempts").notNull().default(0),
   lockedUntil: ts("locked_until"),
   lastLoginAt: ts("last_login_at"),
@@ -112,3 +115,29 @@ export const settings = pgTable("settings", {
   value: jsonb("value").$type<unknown>().notNull(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
+
+export const appointments = pgTable(
+  "appointments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    doctorId: uuid("doctor_id")
+      .notNull()
+      .references(() => users.id),
+    startsAt: ts("starts_at").notNull(),
+    durationMinutes: integer("duration_minutes").notNull().default(30),
+    status: text("status").$type<AppointmentStatus>().notNull().default("programada"),
+    reason: text("reason"),
+    notes: text("notes"),
+    createdBy: uuid("created_by"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("appointments_start_idx").on(t.startsAt),
+    index("appointments_doctor_idx").on(t.doctorId, t.startsAt),
+    index("appointments_patient_idx").on(t.patientId, t.startsAt),
+  ],
+);

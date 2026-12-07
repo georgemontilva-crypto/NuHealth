@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CircleCheck, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { ChevronRight, CircleCheck, LogOut, Monitor, Moon, ShieldCheck, Sun, UserCog } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+import { Link } from "react-router";
 import { ROLE_LABELS, changePasswordInput, clinicInput } from "@nuhealth/shared";
 import BackupsCard from "../components/BackupsCard";
 import LicenseCard from "../components/LicenseCard";
@@ -162,15 +163,42 @@ export default function Settings() {
               <Avatar text={initials(me.fullName)} size="lg" solid />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[19px] font-semibold tracking-[-0.02em]">{me.fullName}</p>
-                <p className="truncate text-sm text-ink-3">@{me.username}</p>
+                <p className="truncate text-sm text-ink-3">
+                  @{me.username}
+                  <span className="sm:hidden"> · {ROLE_LABELS[me.role]}</span>
+                </p>
               </div>
-              <Badge>{ROLE_LABELS[me.role]}</Badge>
+              <span className="hidden sm:block">
+                <Badge>{ROLE_LABELS[me.role]}</Badge>
+              </span>
             </div>
             <p className="mt-5 text-[13px] text-ink-3">La sesión se cierra sola tras {me.idleMinutes} minutos sin actividad.</p>
             <Button variant="secondary" className="mt-4 w-full" onClick={() => logout.mutate()} loading={logout.isPending} icon={<LogOut className="size-[18px]" />}>
               Cerrar sesión
             </Button>
           </Card>
+          {can("users.manage") || can("audit.view") ? (
+            <Card className="!p-2 lg:hidden">
+              {can("users.manage") ? (
+                <Link to="/usuarios" className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
+                  <span className="grid size-10 place-items-center rounded-full bg-field text-ink-2">
+                    <UserCog className="size-[18px]" />
+                  </span>
+                  <span className="flex-1 text-[15px] font-medium">Usuarios</span>
+                  <ChevronRight className="size-[18px] text-ink-3" />
+                </Link>
+              ) : null}
+              {can("audit.view") ? (
+                <Link to="/auditoria" className="flex items-center gap-3 rounded-2xl p-3 transition hover:bg-field">
+                  <span className="grid size-10 place-items-center rounded-full bg-field text-ink-2">
+                    <ShieldCheck className="size-[18px]" />
+                  </span>
+                  <span className="flex-1 text-[15px] font-medium">Auditoría</span>
+                  <ChevronRight className="size-[18px] text-ink-3" />
+                </Link>
+              ) : null}
+            </Card>
+          ) : null}
           <Card>
             <CardTitle>Apariencia</CardTitle>
             <Segmented<Theme>

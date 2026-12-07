@@ -5,7 +5,8 @@ import { backupConfigInput } from "@nuhealth/shared";
 import { downloadBackup, errorMessage, queryClient, useTRPC } from "../lib/api";
 import { copyText, formatBytes, formatDateTime, timeAgo } from "../lib/format";
 import PasswordInput from "./PasswordInput";
-import { Badge, Button, Card, CardTitle, Field, IconButton, Input, Modal, Notice, Select, Spinner, Switch } from "./ui";
+import Select from "./Select";
+import { Badge, Button, Card, CardTitle, Field, IconButton, Input, Modal, Notice, Spinner, Switch } from "./ui";
 
 /** Muestra la clave de recuperación y obliga a confirmar que se guardó antes de cerrar. */
 function RecoveryKeyModal({ recoveryKey, first, onClose }: { recoveryKey: string; first: boolean; onClose: () => void }) {
@@ -191,13 +192,13 @@ export default function BackupsCard({ className }: { className?: string }) {
               />
             </Field>
             <Field label="Hora del respaldo diario">
-              <Select value={form.hour} onChange={(e) => setForm((f) => ({ ...f, hour: Number(e.target.value) }))} disabled={!form.auto}>
-                {Array.from({ length: 24 }, (_, h) => (
-                  <option key={h} value={h}>
-                    {String(h).padStart(2, "0")}:00
-                  </option>
-                ))}
-              </Select>
+              <Select
+                label="Hora del respaldo diario"
+                value={String(form.hour)}
+                onChange={(hour) => setForm((f) => ({ ...f, hour: Number(hour) }))}
+                disabled={!form.auto}
+                options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, "0")}:00` }))}
+              />
             </Field>
             <Field label="Respaldos que se conservan">
               <Input

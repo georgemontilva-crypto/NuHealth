@@ -29,7 +29,7 @@ export default function Audit() {
         title="Auditoría"
         subtitle="Registro de quién vio o cambió cada dato. Solo se pueden agregar entradas."
         actions={
-          <Button variant="secondary" onClick={() => verify.mutate()} loading={verify.isPending} icon={<ShieldCheck className="size-[18px]" />}>
+          <Button variant="surface" onClick={() => verify.mutate()} loading={verify.isPending} icon={<ShieldCheck className="size-[18px]" />}>
             Verificar integridad
           </Button>
         }

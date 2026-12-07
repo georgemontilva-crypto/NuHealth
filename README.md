@@ -14,7 +14,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Usuarios con 8 roles y permisos por acción | Funciona |
 | Auditoría encadenada con hash; la base rechaza modificarla o borrarla | Funciona |
 | Pacientes: registro, búsqueda, ficha y edición | Funciona |
-| Interfaz en blanco y negro, modo oscuro, adaptable a teléfono | Funciona |
+| Agenda: citas por profesional, sin cruces de horario, sala de espera y estados | Funciona |
+| Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |
 | App de escritorio (Tauri) | Estructura lista; se compila en GitHub Actions |

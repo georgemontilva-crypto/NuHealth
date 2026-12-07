@@ -1,6 +1,8 @@
-import { type FormEvent, useState } from "react";
-import { DOC_TYPES, DOC_TYPE_LABELS, SEXES, SEX_LABELS, patientInput, type PatientInput } from "@nuhealth/shared";
-import { Button, Field, Input, Notice, Select, Textarea } from "./ui";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { DOC_TYPES, DOC_TYPE_LABELS, SEXES, SEX_LABELS, patientInput, type PatientInput, type Sex } from "@nuhealth/shared";
+import DatePicker, { todayIso } from "./DatePicker";
+import Select from "./Select";
+import { Button, Field, Input, Notice, Textarea, autoFocusOnDesktop, focusFirstError } from "./ui";
 
 export type PatientDraft = {
   [K in keyof PatientInput]: K extends "sex" ? PatientInput["sex"] | "" : PatientInput[K];
@@ -35,6 +37,13 @@ interface Props {
 export default function PatientForm({ initial, submitLabel, saving, serverError, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<PatientDraft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [attempt, setAttempt] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Tras un intento fallido, lleva a la persona al primer campo con error.
+  useEffect(() => {
+    if (attempt > 0) focusFirstError(formRef.current);
+  }, [attempt]);
 
   const set = (key: keyof PatientDraft) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -49,6 +58,7 @@ export default function PatientForm({ initial, submitLabel, saving, serverError,
         next[key] ??= issue.message;
       }
       setErrors(next);
+      setAttempt((n) => n + 1);
       return;
     }
     setErrors({});
@@ -58,23 +68,22 @@ export default function PatientForm({ initial, submitLabel, saving, serverError,
   const noDocument = form.docType === "SD";
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-6">
+    <form ref={formRef} onSubmit={submit} noValidate className="space-y-6">
       <fieldset className="grid gap-4 sm:grid-cols-2">
         <legend className="mb-3 text-[13px] font-semibold uppercase tracking-[0.06em] text-ink-3">Identificación</legend>
         <Field label="Nombres" error={errors.firstName}>
-          <Input value={form.firstName} onChange={set("firstName")} autoFocus autoComplete="off" />
+          <Input value={form.firstName} onChange={set("firstName")} autoFocus={autoFocusOnDesktop} autoComplete="off" />
         </Field>
         <Field label="Apellidos" error={errors.lastName}>
           <Input value={form.lastName} onChange={set("lastName")} autoComplete="off" />
         </Field>
         <Field label="Tipo de documento">
-          <Select value={form.docType} onChange={set("docType")}>
-            {DOC_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {DOC_TYPE_LABELS[t]}
-              </option>
-            ))}
-          </Select>
+          <Select
+            label="Tipo de documento"
+            value={form.docType}
+            onChange={(docType) => setForm((f) => ({ ...f, docType }))}
+            options={DOC_TYPES.map((t) => ({ value: t, label: DOC_TYPE_LABELS[t] }))}
+          />
         </Field>
         <Field label="Número de documento" error={errors.docNumber}>
           <Input
@@ -87,17 +96,15 @@ export default function PatientForm({ initial, submitLabel, saving, serverError,
           />
         </Field>
         <Field label="Fecha de nacimiento" error={errors.birthDate}>
-          <Input type="date" value={form.birthDate} onChange={set("birthDate")} max={new Date().toISOString().slice(0, 10)} />
+          <DatePicker label="Fecha de nacimiento" value={form.birthDate} onChange={(birthDate) => setForm((f) => ({ ...f, birthDate }))} max={todayIso()} />
         </Field>
         <Field label="Sexo">
-          <Select value={form.sex ?? ""} onChange={set("sex")}>
-            <option value="">Sin indicar</option>
-            {SEXES.map((s) => (
-              <option key={s} value={s}>
-                {SEX_LABELS[s]}
-              </option>
-            ))}
-          </Select>
+          <Select<Sex | "none">
+            label="Sexo"
+            value={form.sex || "none"}
+            onChange={(sex) => setForm((f) => ({ ...f, sex: sex === "none" ? "" : sex }))}
+            options={[{ value: "none", label: "Sin indicar" }, ...SEXES.map((x) => ({ value: x, label: SEX_LABELS[x] }))]}
+          />
         </Field>
       </fieldset>
 
@@ -134,6 +141,7 @@ export default function PatientForm({ initial, submitLabel, saving, serverError,
         </Field>
       </fieldset>
 
+      {Object.keys(errors).length > 0 ? <Notice>Revisa los campos marcados antes de guardar.</Notice> : null}
       {serverError ? <Notice>{serverError}</Notice> : null}
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

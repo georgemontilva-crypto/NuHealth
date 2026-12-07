@@ -3,7 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import AuthLayout from "../components/AuthLayout";
 import PasswordInput from "../components/PasswordInput";
-import { Button, Field, Input, Notice } from "../components/ui";
+import { Button, Field, Input, Notice, autoFocusOnDesktop } from "../components/ui";
 import { errorMessage, tokenStore, useTRPC } from "../lib/api";
 
 export default function Login({ clinicName }: { clinicName: string | null }) {
@@ -24,7 +24,7 @@ export default function Login({ clinicName }: { clinicName: string | null }) {
           <Input
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            autoFocus
+            autoFocus={autoFocusOnDesktop}
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}

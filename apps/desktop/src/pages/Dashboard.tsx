@@ -15,17 +15,17 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { AUDIT_ACTION_LABELS, LICENSE_STATE_LABELS } from "@nuhealth/shared";
+import { APPOINTMENT_STATUS_LABELS, AUDIT_ACTION_LABELS, LICENSE_STATE_LABELS, tidyName, type AppointmentStatus } from "@nuhealth/shared";
 import { LogoMark } from "../components/Logo";
 import { Avatar, Badge, Button, Card, CardTitle, EmptyState, IconButton, PageHeader, Spinner, cn } from "../components/ui";
 import { useTRPC } from "../lib/api";
-import { formatLongDate, fullName, greeting, personInitials, recordNo, timeAgo } from "../lib/format";
+import { formatLongDate, formatTime, fullName, greeting, personInitials, recordNo, timeAgo } from "../lib/format";
 import { useCan, useSession } from "../lib/session";
 
 const MODULES: { name: string; icon: LucideIcon; stage: string; ready?: boolean }[] = [
   { name: "Pacientes", icon: UsersRound, stage: "Disponible", ready: true },
   { name: "Usuarios y auditoría", icon: ShieldCheck, stage: "Disponible", ready: true },
-  { name: "Agenda", icon: CalendarDays, stage: "Etapa 1" },
+  { name: "Agenda", icon: CalendarDays, stage: "Disponible", ready: true },
   { name: "Historia clínica", icon: Stethoscope, stage: "Etapa 1" },
   { name: "Caja bimoneda", icon: Wallet, stage: "Etapa 1" },
   { name: "Laboratorio", icon: FlaskConical, stage: "Etapa 2" },
@@ -87,7 +87,7 @@ export default function Dashboard() {
   const clinic = useQuery(trpc.clinic.get.queryOptions());
   const status = useQuery(trpc.system.status.queryOptions());
 
-  const firstName = me.fullName.split(" ")[0];
+  const firstName = tidyName(me.fullName).split(" ")[0];
   const seePatients = can("patients.view");
   const seeAudit = can("audit.view");
   const data = summary.data;
@@ -100,7 +100,7 @@ export default function Dashboard() {
         actions={
           <>
             {seePatients ? (
-              <Button variant="secondary" onClick={() => navigate("/pacientes")} icon={<UsersRound className="size-[18px]" />}>
+              <Button variant="surface" onClick={() => navigate("/pacientes")} icon={<UsersRound className="size-[18px]" />}>
                 Ver pacientes
               </Button>
             ) : null}
@@ -133,6 +133,12 @@ export default function Dashboard() {
             </p>
 
             <dl className="mt-8 divide-y divide-on-invert/15 border-y border-on-invert/15 text-[15px]">
+              {data.appointmentsToday !== null ? (
+                <div className="flex items-center justify-between py-3.5">
+                  <dt className="opacity-70">Citas de hoy</dt>
+                  <dd className="tabular font-semibold">{data.appointmentsToday}</dd>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between py-3.5">
                 <dt className="opacity-70">Nuevos este mes</dt>
                 <dd className="tabular font-semibold">{data.patientsThisMonth}</dd>
@@ -239,10 +245,45 @@ export default function Dashboard() {
             </dl>
           </Card>
 
+          {/* Agenda de hoy */}
+          {data.appointmentsToday !== null ? (
+            <Card className="lg:col-span-5">
+              <CardTitle
+                action={
+                  <IconButton label="Abrir la agenda" onClick={() => navigate("/agenda")} className="size-10">
+                    <ArrowUpRight className="size-[18px]" />
+                  </IconButton>
+                }
+              >
+                Próximas citas de hoy
+              </CardTitle>
+              {data.upcoming.length === 0 ? (
+                <p className="py-6 text-sm text-ink-2">No quedan citas pendientes para hoy.</p>
+              ) : (
+                <ul className="-mx-2">
+                  {data.upcoming.map((a) => (
+                    <li key={a.id}>
+                      <Link to="/agenda" className="flex items-center gap-3 rounded-2xl p-2 transition hover:bg-field">
+                        <span className="tabular w-12 shrink-0 text-[15px] font-semibold">{formatTime(a.startsAt)}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[15px] font-medium">
+                            {a.firstName} {a.lastName}
+                          </span>
+                          <span className="block truncate text-xs text-ink-3">{a.doctor}</span>
+                        </span>
+                        <Badge solid={a.status === "en_espera"}>{APPOINTMENT_STATUS_LABELS[a.status as AppointmentStatus]}</Badge>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          ) : null}
+
           {/* Módulos */}
-          <Card className={seeAudit ? "lg:col-span-7" : "lg:col-span-12"}>
+          <Card className={data.appointmentsToday !== null ? "lg:col-span-7" : "lg:col-span-12"}>
             <CardTitle>Módulos</CardTitle>
-            <ul className={cn("grid gap-2 sm:grid-cols-2", !seeAudit && "xl:grid-cols-4")}>
+            <ul className={cn("grid gap-2 sm:grid-cols-2", data.appointmentsToday === null && "xl:grid-cols-4")}>
               {MODULES.map(({ name, icon: Icon, stage, ready }) => (
                 <li key={name} className="flex items-center gap-3 rounded-2xl bg-field p-3">
                   <span className={cn("grid size-10 shrink-0 place-items-center rounded-full", ready ? "bg-invert text-on-invert" : "bg-surface text-ink-2")}>
@@ -259,7 +300,7 @@ export default function Dashboard() {
 
           {/* Actividad */}
           {seeAudit ? (
-            <Card className="lg:col-span-5">
+            <Card className="lg:col-span-12">
               <CardTitle
                 action={
                   <IconButton label="Ver el registro de auditoría" onClick={() => navigate("/auditoria")} className="size-10">
@@ -269,7 +310,7 @@ export default function Dashboard() {
               >
                 Actividad reciente
               </CardTitle>
-              <ul className="space-y-3.5">
+              <ul className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
                 {data.recentActivity.map((entry) => (
                   <li key={entry.id} className="flex items-start gap-3">
                     <span className="mt-[7px] size-2 shrink-0 rounded-full bg-ink" aria-hidden />

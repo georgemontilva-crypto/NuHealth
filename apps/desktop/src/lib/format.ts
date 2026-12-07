@@ -116,3 +116,8 @@ export async function copyText(text: string): Promise<boolean> {
     return ok;
   }
 }
+
+/** Hora en formato de 24 horas: "09:30". */
+export function formatTime(date: Date): string {
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
