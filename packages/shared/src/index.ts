@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./money";
+
 /* ───────────── Roles y permisos ───────────── */
 
 export const ROLES = [
@@ -37,6 +39,9 @@ export const PERMISSIONS = [
   "agenda.edit",
   "records.view",
   "records.edit",
+  "billing.view",
+  "billing.charge",
+  "billing.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -45,11 +50,12 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit"],
   // Enfermería consulta la historia pero no escribe ni firma consultas.
   enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view"],
-  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit"],
-  caja: ["patients.view", "agenda.view"],
+  // Cobrar incluye registrar pagos y actualizar la tasa del día; configurar monedas, precios y anular es de administración.
+  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge"],
+  caja: ["patients.view", "agenda.view", "billing.view", "billing.charge"],
   laboratorio: ["patients.view"],
   farmacia: ["patients.view"],
-  auditor: ["audit.view", "patients.view", "agenda.view"],
+  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view"],
 };
 
 export function can(role: Role, permission: Permission): boolean {
@@ -382,6 +388,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "consultation.signed": "Consulta firmada",
   "consultation.discarded": "Borrador de consulta descartado",
   "consultation.addendum": "Nota agregada a una consulta firmada",
+  "billing.configured": "Monedas de la caja configuradas",
+  "billing.rate_set": "Tasa de cambio actualizada",
+  "billing.service_saved": "Servicio o precio modificado",
+  "billing.charge_created": "Cobro creado",
+  "billing.payment": "Pago registrado",
+  "billing.change": "Vuelto registrado",
+  "billing.charge_voided": "Cobro anulado",
   "backup.enabled": "Respaldos activados",
   "backup.created": "Respaldo creado",
   "backup.failed": "Respaldo fallido",
@@ -392,4 +405,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.4.0";
+export const APP_VERSION = "0.5.0";

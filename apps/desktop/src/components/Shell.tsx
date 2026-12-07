@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarDays, LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, type LucideIcon } from "lucide-react";
+import { CalendarDays, LayoutGrid, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@nuhealth/shared";
@@ -25,6 +25,7 @@ const NAV: NavItem[] = [
   { to: "/", label: "Inicio", icon: LayoutGrid, end: true },
   { to: "/agenda", label: "Agenda", icon: CalendarDays, permission: "agenda.view" },
   { to: "/pacientes", label: "Pacientes", icon: UsersRound, permission: "patients.view" },
+  { to: "/caja", label: "Caja", icon: Wallet, permission: "billing.view" },
   { to: "/usuarios", label: "Usuarios", icon: UserCog, permission: "users.manage", desktopOnly: true },
   { to: "/auditoria", label: "Auditoría", icon: ShieldCheck, permission: "audit.view", desktopOnly: true },
   { to: "/ajustes", label: "Ajustes", icon: Settings },

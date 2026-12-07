@@ -211,7 +211,8 @@
     overflow: visible !important;
     background: #fff !important;
   }
-  #root {
+  /* Todo lo demás se oculta, incluidas las ventanas abiertas (el recibo se imprime desde una). */
+  body > *:not(.nh-print) {
     display: none !important;
   }
   .nh-print {

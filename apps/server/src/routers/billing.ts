@@ -1,0 +1,370 @@
+import { TRPCError } from "@trpc/server";
+import { and, asc, count, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
+import { z } from "zod";
+import {
+  chargeInput,
+  currency as currencyInfo,
+  currencyConfigInput,
+  formatMoney,
+  fromBase,
+  paymentInput,
+  rateInput,
+  serviceInput,
+  settle,
+  voidChargeInput,
+  type CurrencyConfig,
+  type Quote,
+} from "@nuhealth/shared";
+import type { Executor } from "../db/client";
+import { chargeItems, charges, exchangeRates, patients, payments, services, users } from "../db/schema";
+import { audit } from "../lib/audit";
+import { getSetting, setSetting } from "../lib/settings";
+import { requireLicense, router, withPermission } from "../trpc";
+
+const view = withPermission("billing.view");
+const charge = withPermission("billing.charge").use(requireLicense);
+const manage = withPermission("billing.manage").use(requireLicense);
+
+const SETTING = "currencies";
+const MAX_RANGE_DAYS = 370;
+
+async function requireConfig(exec: Executor): Promise<CurrencyConfig> {
+  const config = await getSetting<CurrencyConfig>(exec, SETTING);
+  if (!config) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Primero hay que elegir las monedas de la caja." });
+  }
+  return config;
+}
+
+/** La base devuelve las tasas con ceros de relleno ("36.50000000"): se entregan sin ellos ("36.5"). */
+const trimRate = (rate: string) => (rate.includes(".") ? rate.replace(/0+$/, "").replace(/\.$/, "") : rate);
+
+/** Tasa vigente de una moneda: la última registrada. */
+async function latestQuote(exec: Executor, code: string): Promise<(Quote & { createdAt: Date }) | null> {
+  const [row] = await exec
+    .select({ rate: exchangeRates.rate, perBase: exchangeRates.perBase, createdAt: exchangeRates.createdAt })
+    .from(exchangeRates)
+    .where(eq(exchangeRates.currency, code))
+    .orderBy(desc(exchangeRates.createdAt))
+    .limit(1);
+  return row ? { ...row, rate: trimRate(row.rate) } : null;
+}
+
+const range = z.object({ from: z.date(), to: z.date() }).refine((r) => r.to > r.from && r.to.getTime() - r.from.getTime() <= MAX_RANGE_DAYS * 86_400_000, {
+  message: "El rango de fechas no es válido.",
+});
+
+export const billingRouter = router({
+  /** Monedas de la clínica y tasa vigente de cada una. */
+  config: view.query(async ({ ctx }) => {
+    const config = await getSetting<CurrencyConfig>(ctx.db, SETTING);
+    if (!config) return { configured: false as const };
+    const rates = [];
+    for (const code of config.accepted) {
+      if (code === config.base) continue;
+      const quote = await latestQuote(ctx.db, code);
+      rates.push({ currency: code, quote });
+    }
+    const [used] = await ctx.db.select({ n: count() }).from(charges);
+    return { configured: true as const, base: config.base, accepted: config.accepted, rates, baseLocked: (used?.n ?? 0) > 0 };
+  }),
+
+  configure: manage.input(currencyConfigInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const current = await getSetting<CurrencyConfig>(tx, SETTING);
+      if (current && current.base !== input.base) {
+        const [used] = await tx.select({ n: count() }).from(charges);
+        if ((used?.n ?? 0) > 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "La moneda principal no se puede cambiar porque ya hay cobros registrados en ella. Sí puedes agregar o quitar las demás.",
+          });
+        }
+        // Los precios y las tasas estaban expresados en la moneda anterior.
+        await tx.delete(exchangeRates);
+      }
+      await setSetting(tx, SETTING, input);
+      await audit(tx, { user: ctx.user, action: "billing.configured", detail: { base: input.base, accepted: input.accepted } });
+      return { ok: true };
+    }),
+  ),
+
+  setRate: charge.input(rateInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const config = await requireConfig(tx);
+      if (input.currency === config.base || !config.accepted.includes(input.currency)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Esa moneda no está entre las que acepta la clínica." });
+      }
+      await tx.insert(exchangeRates).values({ currency: input.currency, rate: input.rate, perBase: input.perBase, createdBy: ctx.user.id });
+      await audit(tx, { user: ctx.user, action: "billing.rate_set", detail: { currency: input.currency, rate: input.rate, perBase: input.perBase } });
+      return { ok: true };
+    }),
+  ),
+
+  services: view.query(({ ctx }) => ctx.db.select().from(services).orderBy(desc(services.active), asc(services.name))),
+
+  saveService: manage.input(serviceInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      await requireConfig(tx);
+      const { id, ...data } = input;
+      let serviceId = id;
+      if (id) {
+        const updated = await tx.update(services).set({ ...data, updatedAt: new Date() }).where(eq(services.id, id)).returning({ id: services.id });
+        if (updated.length === 0) throw new TRPCError({ code: "NOT_FOUND", message: "El servicio no existe." });
+      } else {
+        const [created] = await tx.insert(services).values(data).returning({ id: services.id });
+        serviceId = created?.id;
+      }
+      await audit(tx, { user: ctx.user, action: "billing.service_saved", entity: "service", entityId: serviceId, detail: data });
+      return { id: serviceId };
+    }),
+  ),
+
+  /** Cobros de un rango de fechas, o todos los que tienen saldo pendiente. */
+  charges: view.input(z.union([range, z.object({ pending: z.literal(true) })])).query(({ ctx, input }) =>
+    ctx.db
+      .select({
+        id: charges.id,
+        number: charges.number,
+        status: charges.status,
+        currency: charges.currency,
+        totalMinor: charges.totalMinor,
+        paidMinor: charges.paidMinor,
+        createdAt: charges.createdAt,
+        patientId: charges.patientId,
+        patientFirstName: patients.firstName,
+        patientLastName: patients.lastName,
+      })
+      .from(charges)
+      .innerJoin(patients, eq(patients.id, charges.patientId))
+      .where("pending" in input ? eq(charges.status, "pendiente") : and(gte(charges.createdAt, input.from), lt(charges.createdAt, input.to)))
+      .orderBy(desc(charges.createdAt))
+      .limit(500),
+  ),
+
+  get: view.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
+    const [row] = await ctx.db
+      .select({
+        charge: charges,
+        patient: {
+          id: patients.id,
+          firstName: patients.firstName,
+          lastName: patients.lastName,
+          docType: patients.docType,
+          docNumber: patients.docNumber,
+          recordNumber: patients.recordNumber,
+        },
+        createdByName: users.fullName,
+      })
+      .from(charges)
+      .innerJoin(patients, eq(patients.id, charges.patientId))
+      .leftJoin(users, eq(users.id, charges.createdBy))
+      .where(eq(charges.id, input.id))
+      .limit(1);
+    if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "El cobro no existe." });
+    const items = await ctx.db.select().from(chargeItems).where(eq(chargeItems.chargeId, input.id)).orderBy(asc(chargeItems.position));
+    const paid = await ctx.db
+      .select({
+        id: payments.id,
+        kind: payments.kind,
+        currency: payments.currency,
+        amountMinor: payments.amountMinor,
+        rate: payments.rate,
+        perBase: payments.perBase,
+        baseMinor: payments.baseMinor,
+        method: payments.method,
+        reference: payments.reference,
+        createdAt: payments.createdAt,
+        receivedBy: users.fullName,
+      })
+      .from(payments)
+      .leftJoin(users, eq(users.id, payments.receivedBy))
+      .where(eq(payments.chargeId, input.id))
+      .orderBy(asc(payments.createdAt));
+    return {
+      ...row.charge,
+      patient: row.patient,
+      createdByName: row.createdByName,
+      items,
+      payments: paid.map((p) => ({ ...p, rate: p.rate ? trimRate(p.rate) : null })),
+    };
+  }),
+
+  create: charge.input(chargeInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const config = await requireConfig(tx);
+      const [patient] = await tx
+        .select({ id: patients.id, recordNumber: patients.recordNumber })
+        .from(patients)
+        .where(and(eq(patients.id, input.patientId), eq(patients.active, true)))
+        .limit(1);
+      if (!patient) throw new TRPCError({ code: "BAD_REQUEST", message: "El paciente no existe." });
+
+      const lines = input.items.map((item, position) => ({ ...item, position, totalMinor: item.unitPriceMinor * item.quantity }));
+      const totalMinor = lines.reduce((sum, line) => sum + line.totalMinor, 0);
+      if (totalMinor <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "El total del cobro debe ser mayor que cero." });
+
+      const [created] = await tx
+        .insert(charges)
+        .values({ patientId: input.patientId, currency: config.base, totalMinor, notes: input.notes, createdBy: ctx.user.id })
+        .returning({ id: charges.id, number: charges.number });
+      if (!created) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "No se pudo crear el cobro." });
+      await tx.insert(chargeItems).values(lines.map((line) => ({ ...line, chargeId: created.id })));
+      await audit(tx, {
+        user: ctx.user,
+        action: "billing.charge_created",
+        entity: "charge",
+        entityId: created.id,
+        detail: { number: created.number, recordNumber: patient.recordNumber, total: formatMoney(totalMinor, config.base) },
+      });
+      return created;
+    }),
+  ),
+
+  /**
+   * Registra un pago o un vuelto, en cualquiera de las monedas aceptadas.
+   * La tasa la pone el servidor (la vigente) y queda guardada con el pago.
+   */
+  pay: charge.input(paymentInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const config = await requireConfig(tx);
+      if (!config.accepted.includes(input.currency)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Esa moneda no está entre las que acepta la clínica." });
+      }
+      // Bloquea el cobro: dos cajeros no pueden registrar sobre el mismo saldo a la vez.
+      await tx.execute(sql`select 1 from charges where id = ${input.chargeId} for update`);
+      const [current] = await tx.select().from(charges).where(eq(charges.id, input.chargeId)).limit(1);
+      if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "El cobro no existe." });
+      if (current.status === "anulado") throw new TRPCError({ code: "BAD_REQUEST", message: "El cobro está anulado." });
+
+      const quote = input.currency === current.currency ? null : await latestQuote(tx, input.currency);
+      if (input.currency !== current.currency && !quote) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `Falta la tasa de cambio de ${currencyInfo(input.currency).name}. Regístrala antes de cobrar en esa moneda.`,
+        });
+      }
+
+      const balance = current.totalMinor - current.paidMinor;
+      let paidMinor: number;
+      let baseMinor: number;
+      if (input.kind === "pago") {
+        if (balance <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "Este cobro ya está pagado." });
+        baseMinor = settle(input.amountMinor, input.currency, current.currency, quote, balance);
+        paidMinor = current.paidMinor + baseMinor;
+      } else {
+        const excess = -balance;
+        if (excess <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "No hay vuelto pendiente en este cobro." });
+        baseMinor = settle(input.amountMinor, input.currency, current.currency, quote, excess);
+        if (baseMinor > excess) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `El vuelto no puede pasar de ${formatMoney(fromBase(excess, input.currency, current.currency, quote), input.currency)}.`,
+          });
+        }
+        paidMinor = current.paidMinor - baseMinor;
+      }
+      if (baseMinor <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "El importe es demasiado pequeño." });
+
+      await tx.insert(payments).values({
+        chargeId: current.id,
+        kind: input.kind,
+        currency: input.currency,
+        amountMinor: input.amountMinor,
+        rate: quote?.rate ?? null,
+        perBase: quote?.perBase ?? null,
+        baseMinor,
+        method: input.method,
+        reference: input.reference,
+        receivedBy: ctx.user.id,
+      });
+      const status = paidMinor >= current.totalMinor ? "pagado" : "pendiente";
+      await tx.update(charges).set({ paidMinor, status }).where(eq(charges.id, current.id));
+      await audit(tx, {
+        user: ctx.user,
+        action: input.kind === "pago" ? "billing.payment" : "billing.change",
+        entity: "charge",
+        entityId: current.id,
+        detail: { number: current.number, amount: formatMoney(input.amountMinor, input.currency), method: input.method, rate: quote?.rate ?? null },
+      });
+      return { status, balanceMinor: current.totalMinor - paidMinor };
+    }),
+  ),
+
+  /** Anula un cobro. Sus pagos dejan de contar en el cierre; el dinero recibido hay que devolverlo. */
+  void: manage.input(voidChargeInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const [current] = await tx.select().from(charges).where(eq(charges.id, input.id)).limit(1);
+      if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "El cobro no existe." });
+      if (current.status === "anulado") throw new TRPCError({ code: "BAD_REQUEST", message: "El cobro ya estaba anulado." });
+      await tx
+        .update(charges)
+        .set({ status: "anulado", voidedAt: new Date(), voidedBy: ctx.user.id, voidReason: input.reason })
+        .where(eq(charges.id, input.id));
+      await audit(tx, {
+        user: ctx.user,
+        action: "billing.charge_voided",
+        entity: "charge",
+        entityId: input.id,
+        detail: { number: current.number, reason: input.reason, paid: formatMoney(current.paidMinor, current.currency) },
+      });
+      return { ok: true };
+    }),
+  ),
+
+  /**
+   * Cierre de un periodo: lo que entró y salió por moneda y método, según los pagos registrados
+   * en esas fechas. Los cobros anulados no cuentan.
+   */
+  summary: view.input(range).query(async ({ ctx, input }) => {
+    const config = await getSetting<CurrencyConfig>(ctx.db, SETTING);
+    const inRange = and(gte(payments.createdAt, input.from), lt(payments.createdAt, input.to), ne(charges.status, "anulado"));
+    const signed = (column: typeof payments.amountMinor | typeof payments.baseMinor) =>
+      sql<string>`coalesce(sum(case when ${payments.kind} = 'vuelto' then -${column} else ${column} end), 0)`;
+    const rows = await ctx.db
+      .select({ currency: payments.currency, method: payments.method, amount: signed(payments.amountMinor), base: signed(payments.baseMinor), movements: count() })
+      .from(payments)
+      .innerJoin(charges, eq(charges.id, payments.chargeId))
+      .where(inRange)
+      .groupBy(payments.currency, payments.method)
+      .orderBy(asc(payments.currency), asc(payments.method));
+    const lines = rows.map((r) => ({ currency: r.currency, method: r.method, amountMinor: Number(r.amount), baseMinor: Number(r.base), movements: r.movements }));
+
+    const created = and(gte(charges.createdAt, input.from), lt(charges.createdAt, input.to));
+    const [billed] = await ctx.db
+      .select({
+        n: count(),
+        total: sql<string>`coalesce(sum(case when ${charges.status} <> 'anulado' then ${charges.totalMinor} else 0 end), 0)`,
+        voided: sql<string>`coalesce(sum(case when ${charges.status} = 'anulado' then 1 else 0 end), 0)`,
+      })
+      .from(charges)
+      .where(created);
+    const [pending] = await ctx.db
+      .select({ n: count(), total: sql<string>`coalesce(sum(${charges.totalMinor} - ${charges.paidMinor}), 0)` })
+      .from(charges)
+      .where(eq(charges.status, "pendiente"));
+
+    return {
+      base: config?.base ?? null,
+      lines,
+      collectedBaseMinor: lines.reduce((sum, l) => sum + l.baseMinor, 0),
+      charges: Number(billed?.n ?? 0),
+      billedMinor: Number(billed?.total ?? 0),
+      voided: Number(billed?.voided ?? 0),
+      pendingCharges: Number(pending?.n ?? 0),
+      pendingMinor: Number(pending?.total ?? 0),
+    };
+  }),
+
+  /** Cuánto habría que cobrar en cada moneda aceptada para cubrir un importe en moneda principal. */
+  equivalents: view.input(z.object({ baseMinor: z.number().int().min(0) })).query(async ({ ctx, input }) => {
+    const config = await requireConfig(ctx.db);
+    const out = [];
+    for (const code of config.accepted) {
+      const quote = code === config.base ? null : await latestQuote(ctx.db, code);
+      if (code !== config.base && !quote) continue;
+      out.push({ currency: code, amountMinor: fromBase(input.baseMinor, code, config.base, quote) });
+    }
+    return out;
+  }),
+});

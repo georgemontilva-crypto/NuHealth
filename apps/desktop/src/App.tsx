@@ -6,6 +6,7 @@ import { useToken, useTRPC } from "./lib/api";
 import { SessionProvider, useCan } from "./lib/session";
 import Agenda from "./pages/Agenda";
 import Audit from "./pages/Audit";
+import Billing from "./pages/Billing";
 import Connect from "./pages/Connect";
 import Consultation from "./pages/Consultation";
 import Dashboard from "./pages/Dashboard";
@@ -39,6 +40,7 @@ function AppRoutes() {
         ) : null}
         {can("agenda.view") ? <Route path="agenda" element={<Agenda />} /> : null}
         {can("records.view") ? <Route path="consultas/:id" element={<Consultation />} /> : null}
+        {can("billing.view") ? <Route path="caja" element={<Billing />} /> : null}
         {can("users.manage") ? <Route path="usuarios" element={<Users />} /> : null}
         {can("audit.view") ? <Route path="auditoria" element={<Audit />} /> : null}
         <Route path="ajustes" element={<Settings />} />

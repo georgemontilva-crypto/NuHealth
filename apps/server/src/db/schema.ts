@@ -1,10 +1,12 @@
 import {
+  bigint,
   bigserial,
   boolean,
   date,
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   serial,
   text,
@@ -12,7 +14,19 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { AppointmentStatus, ConsultationStatus, Diagnosis, DocType, PrescriptionItem, Role, Sex, Vitals } from "@nuhealth/shared";
+import type {
+  AppointmentStatus,
+  ChargeStatus,
+  ConsultationStatus,
+  Diagnosis,
+  DocType,
+  PaymentKind,
+  PaymentMethod,
+  PrescriptionItem,
+  Role,
+  Sex,
+  Vitals,
+} from "@nuhealth/shared";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -190,4 +204,101 @@ export const consultationAddenda = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("consultation_addenda_idx").on(t.consultationId, t.createdAt)],
+);
+
+/* ───────────── Caja ─────────────
+   Los importes van como enteros en la unidad menor de su moneda (céntimos). */
+
+const money = (name: string) => bigint(name, { mode: "number" });
+
+/** Historial de tasas de cambio. La vigente de cada moneda es la más reciente. */
+export const exchangeRates = pgTable(
+  "exchange_rates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    currency: text("currency").notNull(),
+    rate: numeric("rate", { precision: 22, scale: 8 }).notNull(),
+    /** true: 1 moneda principal = tasa de esta moneda. false: 1 de esta moneda = tasa de la principal. */
+    perBase: boolean("per_base").notNull(),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("exchange_rates_idx").on(t.currency, t.createdAt)],
+);
+
+/** Catálogo de servicios con su precio en la moneda principal. */
+export const services = pgTable("services", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  priceMinor: money("price_minor").notNull(),
+  active: boolean("active").notNull().default(true),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const charges = pgTable(
+  "charges",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Número de recibo. */
+    number: serial("number").notNull().unique(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    status: text("status").$type<ChargeStatus>().notNull().default("pendiente"),
+    /** Moneda principal en el momento del cobro. */
+    currency: text("currency").notNull(),
+    totalMinor: money("total_minor").notNull(),
+    /** Pagos menos vueltos, en moneda principal. */
+    paidMinor: money("paid_minor").notNull().default(0),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    voidedBy: uuid("voided_by").references(() => users.id),
+    voidedAt: ts("voided_at"),
+    voidReason: text("void_reason"),
+  },
+  (t) => [index("charges_created_idx").on(t.createdAt), index("charges_patient_idx").on(t.patientId, t.createdAt), index("charges_status_idx").on(t.status)],
+);
+
+export const chargeItems = pgTable(
+  "charge_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    chargeId: uuid("charge_id")
+      .notNull()
+      .references(() => charges.id),
+    serviceId: uuid("service_id").references(() => services.id),
+    description: text("description").notNull(),
+    quantity: integer("quantity").notNull().default(1),
+    unitPriceMinor: money("unit_price_minor").notNull(),
+    totalMinor: money("total_minor").notNull(),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [index("charge_items_idx").on(t.chargeId, t.position)],
+);
+
+/** Pagos y vueltos. Solo se agregan: un error se corrige anulando el cobro. */
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    chargeId: uuid("charge_id")
+      .notNull()
+      .references(() => charges.id),
+    kind: text("kind").$type<PaymentKind>().notNull().default("pago"),
+    currency: text("currency").notNull(),
+    /** Importe en la moneda en que se recibió o entregó. Siempre positivo. */
+    amountMinor: money("amount_minor").notNull(),
+    /** Tasa usada; null si el pago fue en la moneda principal. */
+    rate: numeric("rate", { precision: 22, scale: 8 }),
+    perBase: boolean("per_base"),
+    /** Equivalente en moneda principal. Siempre positivo. */
+    baseMinor: money("base_minor").notNull(),
+    method: text("method").$type<PaymentMethod>().notNull(),
+    reference: text("reference").notNull().default(""),
+    receivedBy: uuid("received_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("payments_charge_idx").on(t.chargeId, t.createdAt), index("payments_created_idx").on(t.createdAt)],
 );
