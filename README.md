@@ -148,7 +148,12 @@ Al importar el repositorio, Railway crea dos servicios: `@nuhealth/server` y `@n
 
 Sin `DATABASE_URL` el servidor usa la base embebida dentro del contenedor y los datos se pierden en cada despliegue.
 
-El archivo `apps/server/railway.json` le indica a Railway que vuelva a desplegar cuando cambie la interfaz o el código compartido, y que revise `/health` antes de dar por bueno un despliegue. Si un cambio en la interfaz no dispara un despliegue, en `@nuhealth/server` → Settings → Watch Paths deja `/apps/**` y `/packages/**`.
+**Importante: rutas vigiladas.** Al importar el repositorio, Railway solo vuelve a desplegar `@nuhealth/server` cuando cambia algo dentro de `apps/server`. Para que también despliegue los cambios de la interfaz: `@nuhealth/server` → Settings → Watch Paths, y deja estas dos rutas:
+
+```
+/apps/**
+/packages/**
+```
 
 ## App de escritorio
 
