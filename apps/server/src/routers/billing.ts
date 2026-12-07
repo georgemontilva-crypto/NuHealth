@@ -2,12 +2,15 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
+  PAYMENT_METHOD_LABELS,
   chargeInput,
+  country as countryInfo,
   currency as currencyInfo,
   currencyConfigInput,
   formatMoney,
   fromBase,
   paymentInput,
+  paymentMethodsFor,
   rateInput,
   serviceInput,
   settle,
@@ -16,7 +19,7 @@ import {
   type Quote,
 } from "@nuhealth/shared";
 import type { Executor } from "../db/client";
-import { chargeItems, charges, exchangeRates, patients, payments, services, users } from "../db/schema";
+import { chargeItems, charges, clinic, exchangeRates, patients, payments, services, users } from "../db/schema";
 import { audit } from "../lib/audit";
 import { getSetting, setSetting } from "../lib/settings";
 import { requireLicense, router, withPermission } from "../trpc";
@@ -50,6 +53,11 @@ async function latestQuote(exec: Executor, code: string): Promise<(Quote & { cre
   return row ? { ...row, rate: trimRate(row.rate) } : null;
 }
 
+async function clinicCountry(exec: Executor): Promise<string> {
+  const [row] = await exec.select({ country: clinic.country }).from(clinic).limit(1);
+  return row?.country ?? "OTRO";
+}
+
 const range = z.object({ from: z.date(), to: z.date() }).refine((r) => r.to > r.from && r.to.getTime() - r.from.getTime() <= MAX_RANGE_DAYS * 86_400_000, {
   message: "El rango de fechas no es válido.",
 });
@@ -58,7 +66,8 @@ export const billingRouter = router({
   /** Monedas de la clínica y tasa vigente de cada una. */
   config: view.query(async ({ ctx }) => {
     const config = await getSetting<CurrencyConfig>(ctx.db, SETTING);
-    if (!config) return { configured: false as const };
+    const country = await clinicCountry(ctx.db);
+    if (!config) return { configured: false as const, country };
     const rates = [];
     for (const code of config.accepted) {
       if (code === config.base) continue;
@@ -66,7 +75,7 @@ export const billingRouter = router({
       rates.push({ currency: code, quote });
     }
     const [used] = await ctx.db.select({ n: count() }).from(charges);
-    return { configured: true as const, base: config.base, accepted: config.accepted, rates, baseLocked: (used?.n ?? 0) > 0 };
+    return { configured: true as const, country, base: config.base, accepted: config.accepted, rates, baseLocked: (used?.n ?? 0) > 0 };
   }),
 
   configure: manage.input(currencyConfigInput).mutation(({ ctx, input }) =>
@@ -83,8 +92,14 @@ export const billingRouter = router({
         // Los precios y las tasas estaban expresados en la moneda anterior.
         await tx.delete(exchangeRates);
       }
-      await setSetting(tx, SETTING, input);
-      await audit(tx, { user: ctx.user, action: "billing.configured", detail: { base: input.base, accepted: input.accepted } });
+      const { country, ...currencies } = input;
+      await setSetting(tx, SETTING, currencies);
+      if (country) await tx.update(clinic).set({ country: countryInfo(country).code }).where(eq(clinic.id, 1));
+      await audit(tx, {
+        user: ctx.user,
+        action: "billing.configured",
+        detail: { base: input.base, accepted: input.accepted, ...(country ? { country: countryInfo(country).code } : {}) },
+      });
       return { ok: true };
     }),
   ),
@@ -230,6 +245,13 @@ export const billingRouter = router({
       const config = await requireConfig(tx);
       if (!config.accepted.includes(input.currency)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Esa moneda no está entre las que acepta la clínica." });
+      }
+      const country = await clinicCountry(tx);
+      if (!paymentMethodsFor(country, input.currency).includes(input.method)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `${PAYMENT_METHOD_LABELS[input.method]} no está disponible para pagos en ${currencyInfo(input.currency).name} en ${countryInfo(country).name}.`,
+        });
       }
       // Bloquea el cobro: dos cajeros no pueden registrar sobre el mismo saldo a la vez.
       await tx.execute(sql`select 1 from charges where id = ${input.chargeId} for update`);

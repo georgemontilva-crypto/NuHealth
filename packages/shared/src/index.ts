@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export * from "./money";
+export * from "./countries";
+import { COUNTRY_CODES } from "./countries";
 
 /* ───────────── Roles y permisos ───────────── */
 
@@ -234,6 +236,8 @@ export const clinicInput = z.object({
   taxId: optionalText(20),
   phone: optionalText(40),
   address: optionalText(240),
+  /** País: decide el nombre de la identificación fiscal y los métodos de pago de la caja. Si no se envía, no cambia. */
+  country: z.enum(COUNTRY_CODES).optional(),
 });
 
 /* ───────────── Pacientes ───────────── */
@@ -405,4 +409,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.5.0";
+export const APP_VERSION = "0.5.1";

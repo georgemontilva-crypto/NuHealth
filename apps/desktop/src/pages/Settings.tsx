@@ -1,8 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ChevronRight, CircleCheck, LogOut, Monitor, Moon, ShieldCheck, Sun, UserCog } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+import Select from "../components/Select";
 import { Link } from "react-router";
-import { ROLE_LABELS, changePasswordInput, clinicInput } from "@nuhealth/shared";
+import { COUNTRIES, ROLE_LABELS, changePasswordInput, clinicInput, country as countryInfo, type CountryCode } from "@nuhealth/shared";
 import BackupsCard from "../components/BackupsCard";
 import LicenseCard from "../components/LicenseCard";
 import PasswordInput from "../components/PasswordInput";
@@ -25,7 +26,7 @@ function ClinicCard() {
   const can = useCan();
   const editable = can("clinic.manage");
   const clinic = useQuery(trpc.clinic.get.queryOptions());
-  const [form, setForm] = useState({ name: "", taxId: "", phone: "", address: "" });
+  const [form, setForm] = useState({ name: "", taxId: "", phone: "", address: "", country: "VE" as CountryCode });
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,12 +36,13 @@ function ClinicCard() {
         taxId: clinic.data.taxId ?? "",
         phone: clinic.data.phone ?? "",
         address: clinic.data.address ?? "",
+        country: countryInfo(clinic.data.country).code as CountryCode,
       });
     }
   }, [clinic.data]);
 
   const save = useMutation(trpc.clinic.update.mutationOptions({ onSuccess: () => queryClient.invalidateQueries() }));
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => {
+  const set = (key: "name" | "taxId" | "phone" | "address") => (e: { target: { value: string } }) => {
     save.reset();
     setForm((f) => ({ ...f, [key]: e.target.value }));
   };
@@ -63,8 +65,20 @@ function ClinicCard() {
         <Field label="Nombre" className="sm:col-span-2">
           <Input value={form.name} onChange={set("name")} disabled={!editable} />
         </Field>
-        <Field label="RIF">
-          <Input value={form.taxId} onChange={set("taxId")} disabled={!editable} placeholder="J-00000000-0" />
+        <Field label="País" className="sm:col-span-2" hint="Define el nombre de la identificación fiscal y los métodos de pago que ofrece la caja.">
+          <Select
+            label="País"
+            value={form.country}
+            onChange={(code) => {
+              save.reset();
+              setForm((f) => ({ ...f, country: code }));
+            }}
+            options={COUNTRIES.map((c) => ({ value: c.code, label: c.name }))}
+            disabled={!editable}
+          />
+        </Field>
+        <Field label={countryInfo(form.country).taxIdLabel}>
+          <Input value={form.taxId} onChange={set("taxId")} disabled={!editable} placeholder={form.country === "VE" ? "J-00000000-0" : undefined} />
         </Field>
         <Field label="Teléfono">
           <Input value={form.phone} onChange={set("phone")} disabled={!editable} inputMode="tel" />

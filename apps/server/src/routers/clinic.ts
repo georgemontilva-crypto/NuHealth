@@ -24,6 +24,7 @@ export const clinicRouter = router({
             taxId: input.taxId || null,
             phone: input.phone || null,
             address: input.address || null,
+            ...(input.country ? { country: input.country } : {}),
           })
           .where(eq(clinic.id, 1));
         await audit(tx, { user: ctx.user, action: "clinic.updated", entity: "clinic", entityId: "1" });

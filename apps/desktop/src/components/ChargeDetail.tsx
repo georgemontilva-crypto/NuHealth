@@ -1,18 +1,19 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Ban, Printer } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { Ban, Printer, Share2 } from "lucide-react";
+import { type FormEvent, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import {
   CHARGE_STATUS_LABELS,
-  PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
+  country as countryInfo,
   currency as currencyInfo,
   describeQuote,
   formatAmount,
   formatMoney,
   fromBase,
   parseMoney,
+  paymentMethodsFor,
   settle,
   voidChargeInput,
   type CurrencyCode,
@@ -21,6 +22,7 @@ import {
 } from "@nuhealth/shared";
 import { errorMessage, queryClient, useTRPC, type Outputs } from "../lib/api";
 import { formatDateTime, formatDoc, fullName, recordNo } from "../lib/format";
+import { usePrintOrShare } from "../lib/print";
 import { useCan } from "../lib/session";
 import Select from "./Select";
 import { Badge, Button, Field, Input, Modal, Notice, Spinner, Textarea } from "./ui";
@@ -31,8 +33,6 @@ type Clinic = Outputs["clinic"]["get"];
 
 export const receiptNo = (n: number) => String(n).padStart(6, "0");
 export const quoteOf = (config: BillingConfig, code: string) => config.rates.find((r) => r.currency === code)?.quote ?? null;
-
-const METHOD_OPTIONS = PAYMENT_METHODS.map((m) => ({ value: m, label: PAYMENT_METHOD_LABELS[m] }));
 
 /* ───────────── Registrar pago o vuelto ───────────── */
 
@@ -51,6 +51,10 @@ function PayForm({ charge, config, kind }: { charge: Charge; config: BillingConf
   const [error, setError] = useState<string | null>(null);
 
   const pay = useMutation(trpc.billing.pay.mutationOptions({ onSuccess: () => queryClient.invalidateQueries() }));
+
+  // Los métodos dependen del país de la clínica y de la moneda del pago (Zelle solo en dólares, pago móvil solo en bolívares…).
+  const methods = paymentMethodsFor(config.country, currency);
+  const methodOptions = methods.map((m) => ({ value: m, label: PAYMENT_METHOD_LABELS[m] }));
 
   const quote = quoteOf(config, currency);
   const ready = usable(currency);
@@ -91,6 +95,7 @@ function PayForm({ charge, config, kind }: { charge: Charge; config: BillingConf
             onChange={(code) => {
               setCurrency(code);
               setAmount(suggestion(code));
+              if (!paymentMethodsFor(config.country, code).includes(method)) setMethod("efectivo");
               setError(null);
             }}
             options={options}
@@ -101,7 +106,7 @@ function PayForm({ charge, config, kind }: { charge: Charge; config: BillingConf
           <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" autoComplete="off" className="tabular bg-surface" />
         </Field>
         <Field label="Método">
-          <Select label="Método" value={method} onChange={setMethod} options={METHOD_OPTIONS} className="bg-surface" />
+          <Select label="Método" value={method} onChange={setMethod} options={methodOptions} className="bg-surface" />
         </Field>
         <Field label="Referencia">
           <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={80} autoComplete="off" placeholder="Opcional" className="bg-surface" />
@@ -135,7 +140,11 @@ function ReceiptPrint({ charge, clinic }: { charge: Charge; clinic: Clinic | und
       <header style={{ display: "flex", justifyContent: "space-between", gap: "8mm", borderBottom: "1.5pt solid #000", paddingBottom: "3mm" }}>
         <div>
           <p style={{ fontSize: "15pt", fontWeight: 700 }}>{clinic?.name}</p>
-          {clinic?.taxId ? <p>RIF {clinic.taxId}</p> : null}
+          {clinic?.taxId ? (
+            <p>
+              {countryInfo(clinic.country).taxIdLabel} {clinic.taxId}
+            </p>
+          ) : null}
           {clinic?.address ? <p>{clinic.address}</p> : null}
           {clinic?.phone ? <p>Tel. {clinic.phone}</p> : null}
         </div>
@@ -227,10 +236,14 @@ export default function ChargeDetail({ id, config, onClose }: { id: string; conf
     }),
   );
 
-  // Un cobro que no existe (enlace viejo) cierra la ventana en lugar de dejarla cargando.
-  useEffect(() => {
-    if (charge.isError) setVoiding(false);
-  }, [charge.isError]);
+  const printer = usePrintOrShare((pdf) => {
+    const c = charge.data!;
+    return {
+      blob: pdf.receiptPdf(c, clinic.data),
+      filename: pdf.pdfName(`Recibo ${receiptNo(c.number)} ${fullName(c.patient)}`),
+      title: `Recibo N.º ${receiptNo(c.number)}`,
+    };
+  });
 
   if (charge.isPending) {
     return (
@@ -331,7 +344,7 @@ export default function ChargeDetail({ id, config, onClose }: { id: string; conf
         {active ? (
           <div className="flex items-baseline justify-between rounded-2xl bg-invert px-4 py-3 text-on-invert">
             <span className="text-[15px]">{balance > 0 ? "Saldo pendiente" : balance < 0 ? "Vuelto pendiente" : "Pagado"}</span>
-            <span className="tabular text-[19px] font-semibold">{formatMoney(Math.abs(balance), base)}</span>
+            <span className="tabular text-[19px] font-semibold">{formatMoney(balance === 0 ? c.totalMinor : Math.abs(balance), base)}</span>
           </div>
         ) : null}
 
@@ -355,13 +368,19 @@ export default function ChargeDetail({ id, config, onClose }: { id: string; conf
             </div>
           </form>
         ) : (
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Button variant="secondary" className="flex-1" onClick={() => window.print()} icon={<Printer className="size-4" />}>
-              Imprimir recibo
+          <div className="space-y-2">
+            {/* Mismo ancho y alto que la barra del saldo. */}
+            <Button
+              variant="secondary"
+              className="!h-[52px] w-full !rounded-2xl !text-[16px]"
+              onClick={printer.print}
+              icon={printer.share ? <Share2 className="size-[18px]" /> : <Printer className="size-[18px]" />}
+            >
+              {printer.share ? "Imprimir o compartir recibo" : "Imprimir recibo"}
             </Button>
             {active && can("billing.manage") ? (
-              <Button variant="ghost" onClick={() => setVoiding(true)} icon={<Ban className="size-4" />}>
-                Anular
+              <Button variant="ghost" className="w-full" onClick={() => setVoiding(true)} icon={<Ban className="size-4" />}>
+                Anular cobro
               </Button>
             ) : null}
           </div>

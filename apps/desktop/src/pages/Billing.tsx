@@ -279,10 +279,10 @@ export default function Billing() {
   if (!config.data.configured) {
     return (
       <>
-        <PageHeader title="Caja" subtitle="Antes del primer cobro, elige con qué monedas trabaja la clínica." />
+        <PageHeader title="Caja" subtitle="Antes del primer cobro, elige el país y con qué monedas trabaja la clínica." />
         <Card className="max-w-2xl">
           {can("billing.manage") ? (
-            <CurrencyForm config={null} onDone={() => {}} />
+            <CurrencyForm config={null} country={config.data.country} onDone={() => {}} />
           ) : (
             <EmptyState icon={<Wallet className="size-6" />} title="La caja no está configurada" text="Un administrador debe elegir las monedas de la clínica." />
           )}

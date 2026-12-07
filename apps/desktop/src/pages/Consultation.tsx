@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, Lock, Plus, Printer, Stethoscope, Trash2, TriangleAlert } from "lucide-react";
+import { ChevronLeft, Lock, Plus, Printer, Share2, Stethoscope, Trash2, TriangleAlert } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
@@ -18,6 +18,7 @@ import Select from "../components/Select";
 import { Badge, Button, Card, CardTitle, EmptyState, Field, IconButton, Input, Modal, Notice, Spinner, Textarea } from "../components/ui";
 import { errorMessage, queryClient, trpcClient, useTRPC, type Outputs } from "../lib/api";
 import { age, formatDateTime, formatDoc, formatLongDate, formatTime, fullName, recordNo } from "../lib/format";
+import { usePrintOrShare } from "../lib/print";
 import { useCan, useSession } from "../lib/session";
 
 type Consultation = Outputs["consultations"]["get"];
@@ -512,6 +513,12 @@ function ReadView({ c }: { c: Consultation }) {
     }),
   );
 
+  const printer = usePrintOrShare((pdf) => ({
+    blob: pdf.recipePdf(c, clinic.data),
+    filename: pdf.pdfName(`Récipe ${fullName(c.patient)}`),
+    title: `Récipe de ${fullName(c.patient)}`,
+  }));
+
   const v = c.vitals;
   const imc = bmi(v.weightKg, v.heightCm);
   const n = (x: number) => String(x).replace(".", ",");
@@ -570,17 +577,7 @@ function ReadView({ c }: { c: Consultation }) {
 
       {c.prescription.length > 0 || c.indications ? (
         <Card>
-          <CardTitle
-            action={
-              printable ? (
-                <Button size="sm" variant="secondary" onClick={() => window.print()} icon={<Printer className="size-4" />}>
-                  Imprimir récipe
-                </Button>
-              ) : undefined
-            }
-          >
-            Récipe e indicaciones
-          </CardTitle>
+          <CardTitle>Récipe e indicaciones</CardTitle>
           <ol className="space-y-3">
             {c.prescription.map((p, i) => (
               <li key={i} className="rounded-2xl bg-field/60 p-3">
@@ -596,6 +593,16 @@ function ReadView({ c }: { c: Consultation }) {
             <div className={c.prescription.length ? "mt-4" : undefined}>
               <Block title="Indicaciones generales">{c.indications}</Block>
             </div>
+          ) : null}
+          {printable ? (
+            <Button
+              variant="secondary"
+              className="mt-4 !h-[52px] w-full !rounded-2xl !text-[16px]"
+              onClick={printer.print}
+              icon={printer.share ? <Share2 className="size-[18px]" /> : <Printer className="size-[18px]" />}
+            >
+              {printer.share ? "Imprimir o compartir récipe" : "Imprimir récipe"}
+            </Button>
           ) : null}
         </Card>
       ) : null}

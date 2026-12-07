@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { formatMoney, fromBase, parseMoney, settle, toBase } from "@nuhealth/shared";
+import { formatMoney, fromBase, parseMoney, paymentMethodsFor, settle, toBase } from "@nuhealth/shared";
 import { verifyChain } from "../src/lib/audit";
 import { buildBackup, generateRecoveryKey, restoreBackup } from "../src/lib/backup";
 import { SAMPLE_PATIENT, makeEnv, setupClinic, type TestEnv } from "./helpers";
@@ -88,7 +88,7 @@ describe("importes y conversiones", () => {
 describe("configuración", () => {
   it("sin monedas configuradas no se puede cobrar", async () => {
     const cashier = await env.callerFor(cashierToken);
-    expect(await cashier.billing.config()).toEqual({ configured: false });
+    expect(await cashier.billing.config()).toEqual({ configured: false, country: "VE" });
     await expect(
       cashier.billing.create({ patientId, items: [{ description: "Consulta", quantity: 1, unitPriceMinor: 1500 }] }),
     ).rejects.toThrow(/elegir las monedas/);
@@ -275,5 +275,47 @@ describe("cierre y anulación", () => {
     } finally {
       await fresh.close();
     }
+  });
+});
+
+describe("métodos de pago según el país y la moneda", () => {
+  it("cada país ofrece los suyos, y solo en la moneda en que existen", () => {
+    expect(paymentMethodsFor("VE", "USD")).toEqual(["efectivo", "tarjeta", "transferencia", "zelle", "otro"]);
+    expect(paymentMethodsFor("VE", "VES")).toEqual(["efectivo", "tarjeta", "transferencia", "pago_movil", "otro"]);
+    expect(paymentMethodsFor("US", "USD")).toEqual(["efectivo", "tarjeta", "transferencia", "zelle", "cheque", "otro"]);
+    expect(paymentMethodsFor("CO", "COP")).toEqual(["efectivo", "tarjeta", "transferencia", "pse", "nequi", "daviplata", "otro"]);
+    expect(paymentMethodsFor("CO", "USD")).toEqual(["efectivo", "tarjeta", "transferencia", "otro"]);
+    expect(paymentMethodsFor("MX", "MXN")).toContain("spei");
+    expect(paymentMethodsFor("BR", "BRL")).toContain("pix");
+    expect(paymentMethodsFor("OTRO", "EUR")).toEqual(["efectivo", "tarjeta", "transferencia", "otro"]);
+  });
+
+  it("el servidor rechaza un método que no corresponde al país o a la moneda", async () => {
+    const cashier = await env.callerFor(cashierToken);
+    const admin = await env.callerFor(adminToken);
+    const { id } = await cashier.billing.create({ patientId, items: [{ description: "Consulta", quantity: 1, unitPriceMinor: 4000 }] });
+    // Venezuela: Zelle es en dólares y pago móvil en bolívares.
+    await expect(cashier.billing.pay({ chargeId: id, currency: "VES", amountMinor: 1000, method: "zelle" })).rejects.toThrow(
+      /Zelle no está disponible para pagos en Bolívar en Venezuela/,
+    );
+    await expect(cashier.billing.pay({ chargeId: id, currency: "USD", amountMinor: 1000, method: "pago_movil" })).rejects.toThrow(/Pago móvil no está disponible/);
+    await expect(cashier.billing.pay({ chargeId: id, currency: "USD", amountMinor: 1000, method: "cheque" })).rejects.toThrow(/Cheque no está disponible/);
+    await cashier.billing.pay({ chargeId: id, currency: "USD", amountMinor: 1000, method: "zelle" });
+
+    // La clínica pasa a Estados Unidos: cambian los métodos, no las monedas ni los cobros.
+    await admin.billing.configure({ base: "USD", accepted: ["VES"], country: "US" });
+    expect(await admin.billing.config()).toMatchObject({ country: "US", base: "USD", accepted: ["USD", "VES"] });
+    expect((await admin.clinic.get()).country).toBe("US");
+    await cashier.billing.pay({ chargeId: id, currency: "USD", amountMinor: 1000, method: "cheque" });
+    await expect(cashier.billing.pay({ chargeId: id, currency: "VES", amountMinor: 1000, method: "pago_movil" })).rejects.toThrow(
+      /Pago móvil no está disponible para pagos en Bolívar en Estados Unidos/,
+    );
+
+    // El país también se cambia desde los datos de la clínica, y si no se envía no cambia.
+    await admin.clinic.update({ name: "Clínica de prueba", country: "VE" });
+    await admin.clinic.update({ name: "Clínica de prueba" });
+    expect((await cashier.billing.config()).country).toBe("VE");
+    await admin.billing.configure({ base: "USD", accepted: ["VES"] });
+    expect((await cashier.billing.config()).country).toBe("VE");
   });
 });

@@ -2,8 +2,10 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import {
+  COUNTRIES,
   CURRENCIES,
   chargeInput,
+  country as countryInfo,
   currency as currencyInfo,
   formatAmount,
   formatMoney,
@@ -25,10 +27,26 @@ const CURRENCY_OPTIONS = CURRENCIES.map((c) => ({ value: c.code, label: `${c.nam
 
 /* ───────────── Monedas ───────────── */
 
-export function CurrencyForm({ config, onDone, onCancel }: { config: BillingConfig | null; onDone: () => void; onCancel?: () => void }) {
+const COUNTRY_OPTIONS = COUNTRIES.map((c) => ({ value: c.code as string, label: c.name }));
+
+export function CurrencyForm({
+  config,
+  country: initialCountry,
+  onDone,
+  onCancel,
+}: {
+  config: BillingConfig | null;
+  /** País actual de la clínica. */
+  country: string;
+  onDone: () => void;
+  onCancel?: () => void;
+}) {
   const trpc = useTRPC();
-  const [base, setBase] = useState<CurrencyCode | "">(config?.base ?? "");
-  const [accepted, setAccepted] = useState<CurrencyCode[]>(config?.accepted ?? []);
+  const suggested = countryInfo(initialCountry).currencies;
+  const [country, setCountry] = useState(countryInfo(initialCountry).code);
+  // La primera vez se proponen las monedas habituales del país; después manda lo guardado.
+  const [base, setBase] = useState<CurrencyCode | "">(config?.base ?? suggested[0] ?? "");
+  const [accepted, setAccepted] = useState<CurrencyCode[]>(config?.accepted ?? [...suggested]);
   const [error, setError] = useState<string | null>(null);
   const save = useMutation(
     trpc.billing.configure.mutationOptions({
@@ -44,11 +62,24 @@ export function CurrencyForm({ config, onDone, onCancel }: { config: BillingConf
     e.preventDefault();
     if (!base) return setError("Elige la moneda principal.");
     setError(null);
-    save.mutate({ base, accepted: [base, ...accepted] });
+    save.mutate({ base, accepted: [base, ...accepted], country });
+  };
+
+  const pickCountry = (code: string) => {
+    setCountry(code);
+    // Sin cobros todavía, cambiar de país propone sus monedas.
+    if (!config) {
+      const next = countryInfo(code).currencies;
+      setBase(next[0] ?? "");
+      setAccepted([...next]);
+    }
   };
 
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
+      <Field label="País de la clínica" hint="Según el país y la moneda, la caja ofrece los métodos de pago que existen allí.">
+        <Select label="País de la clínica" value={country} onChange={pickCountry} options={COUNTRY_OPTIONS} />
+      </Field>
       <Field
         label="Moneda principal"
         hint={
@@ -209,10 +240,10 @@ export function BillingSettings({ config, onClose }: { config: BillingConfig; on
           onChange={setTab}
           options={[
             { value: "servicios", label: "Servicios y precios" },
-            { value: "monedas", label: "Monedas" },
+            { value: "monedas", label: "País y monedas" },
           ]}
         />
-        {tab === "servicios" ? <ServicesForm config={config} /> : <CurrencyForm config={config} onDone={onClose} onCancel={onClose} />}
+        {tab === "servicios" ? <ServicesForm config={config} /> : <CurrencyForm config={config} country={config.country} onDone={onClose} onCancel={onClose} />}
       </div>
     </Modal>
   );

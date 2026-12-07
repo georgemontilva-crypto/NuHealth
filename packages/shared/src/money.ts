@@ -176,16 +176,80 @@ export function describeQuote(code: string, base: string, quote: Quote): string 
 
 /* ───────────── Cobros ───────────── */
 
-export const PAYMENT_METHODS = ["efectivo", "transferencia", "pago_movil", "tarjeta", "zelle", "otro"] as const;
+export const PAYMENT_METHODS = [
+  "efectivo",
+  "tarjeta",
+  "transferencia",
+  "pago_movil",
+  "zelle",
+  "cheque",
+  "pse",
+  "nequi",
+  "daviplata",
+  "spei",
+  "pix",
+  "yape",
+  "plin",
+  "mercado_pago",
+  "sinpe_movil",
+  "yappy",
+  "bizum",
+  "otro",
+] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   efectivo: "Efectivo",
+  tarjeta: "Tarjeta",
   transferencia: "Transferencia",
   pago_movil: "Pago móvil",
-  tarjeta: "Tarjeta",
   zelle: "Zelle",
+  cheque: "Cheque",
+  pse: "PSE",
+  nequi: "Nequi",
+  daviplata: "Daviplata",
+  spei: "SPEI",
+  pix: "Pix",
+  yape: "Yape",
+  plin: "Plin",
+  mercado_pago: "Mercado Pago",
+  sinpe_movil: "SINPE Móvil",
+  yappy: "Yappy",
+  bizum: "Bizum",
   otro: "Otro",
 };
+
+/**
+ * Dónde y en qué moneda existe cada método. Sin `countries` vale en cualquier país;
+ * sin `currencies`, en cualquier moneda.
+ */
+const METHOD_RULES: Record<PaymentMethod, { countries?: readonly string[]; currencies?: readonly string[] }> = {
+  efectivo: {},
+  tarjeta: {},
+  transferencia: {},
+  otro: {},
+  pago_movil: { countries: ["VE"], currencies: ["VES"] },
+  zelle: { countries: ["VE", "US"], currencies: ["USD"] },
+  cheque: { countries: ["US"], currencies: ["USD"] },
+  pse: { countries: ["CO"], currencies: ["COP"] },
+  nequi: { countries: ["CO"], currencies: ["COP"] },
+  daviplata: { countries: ["CO"], currencies: ["COP"] },
+  spei: { countries: ["MX"], currencies: ["MXN"] },
+  pix: { countries: ["BR"], currencies: ["BRL"] },
+  yape: { countries: ["PE"], currencies: ["PEN"] },
+  plin: { countries: ["PE"], currencies: ["PEN"] },
+  mercado_pago: { countries: ["AR", "MX", "CL", "UY"], currencies: ["ARS", "MXN", "CLP", "UYU"] },
+  sinpe_movil: { countries: ["CR"], currencies: ["CRC"] },
+  yappy: { countries: ["PA"], currencies: ["USD", "PAB"] },
+  bizum: { countries: ["ES"], currencies: ["EUR"] },
+};
+
+/** Métodos de pago que tienen sentido para una clínica de ese país cobrando en esa moneda. */
+export function paymentMethodsFor(countryCode: string, currencyCode: string): PaymentMethod[] {
+  return PAYMENT_METHODS.filter((method) => {
+    const rule = METHOD_RULES[method];
+    return (!rule.countries || rule.countries.includes(countryCode)) && (!rule.currencies || rule.currencies.includes(currencyCode));
+  });
+}
 
 export const PAYMENT_KINDS = ["pago", "vuelto"] as const;
 export type PaymentKind = (typeof PAYMENT_KINDS)[number];
@@ -202,9 +266,16 @@ export const currencyConfigInput = z
   .object({
     base: z.enum(CURRENCY_CODES),
     accepted: z.array(z.enum(CURRENCY_CODES)).min(1, "Elige al menos una moneda").max(8, "Máximo 8 monedas"),
+    /** País de la clínica: decide qué métodos de pago se ofrecen. Si no se envía, no cambia. */
+    country: z.string().trim().min(2).max(4).optional(),
   })
-  .transform(({ base, accepted }) => ({ base, accepted: [base, ...accepted.filter((c, i) => c !== base && accepted.indexOf(c) === i)] }));
-export type CurrencyConfig = z.infer<typeof currencyConfigInput>;
+  .transform(({ base, accepted, country }) => ({
+    base,
+    accepted: [base, ...accepted.filter((c, i) => c !== base && accepted.indexOf(c) === i)],
+    country,
+  }));
+/** Lo que se guarda como configuración de monedas (el país vive en los datos de la clínica). */
+export type CurrencyConfig = Omit<z.infer<typeof currencyConfigInput>, "country">;
 
 export const rateInput = z.object({ currency: z.enum(CURRENCY_CODES), rate: rateSchema, perBase: z.boolean() });
 

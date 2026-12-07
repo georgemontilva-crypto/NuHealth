@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { country as countryInfo } from "@nuhealth/shared";
 import type { Outputs } from "../lib/api";
 import { age, formatDoc, fullName } from "../lib/format";
 
@@ -19,7 +20,11 @@ function Sheet({ title, c, clinic, children }: { title: string; c: Consultation;
         </div>
         <div style={{ textAlign: "right", fontSize: "9.5pt" }}>
           <p style={{ fontWeight: 700, fontSize: "11pt" }}>{clinic?.name}</p>
-          {clinic?.taxId ? <p>RIF {clinic.taxId}</p> : null}
+          {clinic?.taxId ? (
+            <p>
+              {countryInfo(clinic.country).taxIdLabel} {clinic.taxId}
+            </p>
+          ) : null}
           {clinic?.address ? <p>{clinic.address}</p> : null}
           {clinic?.phone ? <p>Tel. {clinic.phone}</p> : null}
         </div>
