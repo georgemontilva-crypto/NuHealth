@@ -125,6 +125,20 @@
   animation: nh-fade 0.2s ease-out both;
 }
 
+@keyframes nh-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -10px;
+  }
+}
+
+@utility animate-float {
+  animation: nh-float 7s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
