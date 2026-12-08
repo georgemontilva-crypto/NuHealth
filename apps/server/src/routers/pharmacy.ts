@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { EXPIRY_WARNING_DAYS, dispenseInput, formatMoney, productInput, stockAdjustInput, stockEntryInput, type CurrencyConfig } from "@nuhealth/shared";
+import { EXPIRY_WARNING_DAYS, allergyWarnings, dispenseInput, formatMoney, productInput, stockAdjustInput, stockEntryInput, type CurrencyConfig } from "@nuhealth/shared";
 import { chargeItems, charges, consultations, dispensationItems, dispensations, patients, productLots, products, stockMovements, users } from "../db/schema";
 import { audit } from "../lib/audit";
 import { getSetting } from "../lib/settings";
@@ -139,14 +139,16 @@ export const pharmacyRouter = router({
   dispense: dispense.input(dispenseInput).mutation(({ ctx, input }) =>
     ctx.db.transaction(async (tx) => {
       let recordNumber: number | null = null;
+      let allergies: string | null = null;
       if (input.patientId) {
         const [patient] = await tx
-          .select({ recordNumber: patients.recordNumber })
+          .select({ recordNumber: patients.recordNumber, allergies: patients.allergies })
           .from(patients)
           .where(and(eq(patients.id, input.patientId), eq(patients.active, true)))
           .limit(1);
         if (!patient) throw new TRPCError({ code: "BAD_REQUEST", message: "El paciente no existe." });
         recordNumber = patient.recordNumber;
+        allergies = patient.allergies;
       }
       if (input.consultationId) {
         const [c] = await tx.select({ patientId: consultations.patientId }).from(consultations).where(eq(consultations.id, input.consultationId)).limit(1);
@@ -185,6 +187,11 @@ export const pharmacyRouter = router({
         }
         lines.push({ productId: product.id, name: [product.name, product.presentation].filter(Boolean).join(" · "), quantity: item.quantity, unitPriceMinor: product.priceMinor, position });
       }
+      // Alergias: si algo de lo despachado choca con lo registrado, hay que confirmarlo expresamente.
+      const warnings = allergyWarnings(allergies, catalog.filter((p) => ids.includes(p.id)).map((p) => p.name));
+      if (warnings.length > 0 && !input.acknowledgeAllergies) {
+        throw new TRPCError({ code: "CONFLICT", message: `Alerta de alergia. ${warnings.map((w) => w.message).join(" ")}` });
+      }
       const total = lines.reduce((sum, l) => sum + l.unitPriceMinor * l.quantity, 0);
       const config = input.createCharge ? await getSetting<CurrencyConfig>(tx, "currencies") : null;
       if (input.createCharge) {
@@ -218,6 +225,15 @@ export const pharmacyRouter = router({
         await tx.update(dispensations).set({ chargeId }).where(eq(dispensations.id, created.id));
         await audit(tx, { user: ctx.user, action: "billing.charge_created", entity: "charge", entityId: chargeId, detail: { number: charge!.number, recordNumber, total: formatMoney(total, config.base), origin: "farmacia" } });
       }
+      if (warnings.length > 0) {
+        await audit(tx, {
+          user: ctx.user,
+          action: "pharmacy.allergy_override",
+          entity: "dispensation",
+          entityId: created.id,
+          detail: { number: created.number, recordNumber, allergies, drugs: warnings.map((w) => w.drug) },
+        });
+      }
       await audit(tx, {
         user: ctx.user,
         action: "pharmacy.dispensed",
@@ -228,6 +244,17 @@ export const pharmacyRouter = router({
       return { id: created.id, number: created.number, chargeId };
     }),
   ),
+
+  /**
+   * Alertas de alergia de un paciente frente a unos productos, para avisar antes de despachar.
+   * Farmacia no ve la historia, pero sí necesita saber esto.
+   */
+  allergyCheck: view.input(z.object({ patientId: z.uuid(), productIds: z.array(z.uuid()).max(30) })).query(async ({ ctx, input }) => {
+    const [patient] = await ctx.db.select({ allergies: patients.allergies }).from(patients).where(eq(patients.id, input.patientId)).limit(1);
+    if (!patient?.allergies || input.productIds.length === 0) return { allergies: patient?.allergies ?? null, warnings: [] };
+    const list = await ctx.db.select({ id: products.id, name: products.name }).from(products).where(inArray(products.id, input.productIds));
+    return { allergies: patient.allergies, warnings: allergyWarnings(patient.allergies, list.map((p) => p.name)) };
+  }),
 
   /** Despachos recientes, o los de un paciente. */
   dispensations: view.input(z.object({ patientId: z.uuid().optional() })).query(async ({ ctx, input }) => {

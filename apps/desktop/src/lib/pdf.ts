@@ -13,6 +13,7 @@ type Charge = Outputs["billing"]["get"];
 type Clinic = Outputs["clinic"]["get"];
 type Consultation = Outputs["consultations"]["get"];
 type LabOrder = Outputs["lab"]["get"];
+type Certificate = Outputs["certificates"]["get"];
 
 const PAGE_W = 215.9; // carta, en mm
 const PAGE_H = 279.4;
@@ -293,6 +294,58 @@ export function labReportPdf(order: LabOrder, clinic: Clinic | undefined): Blob 
 /* ───────────── Entrega ───────────── */
 
 /** Nombre de archivo sin caracteres raros. */
+/* ───────────── Constancias, reposos, referencias, informes y consentimientos ───────────── */
+
+export function certificatePdf(c: Certificate, clinic: Clinic | undefined): Blob {
+  const s = new Sheet();
+  s.y = MARGIN + 5;
+  s.font(14, true).left(clinic?.name ?? "");
+  s.font(9.5);
+  for (const line of clinicLines(clinic)) s.down(4.4).left(line);
+  s.down(4).rule(0.5).down(9);
+
+  s.font(10).right(`N.º ${String(c.number).padStart(6, "0")} · ${longDate(c.createdAt)}`);
+  s.down(12);
+  s.font(15, true).center(c.title.toUpperCase(), PAGE_W / 2).down(11);
+
+  if (c.voidedAt) {
+    s.font(11, true).center(`DOCUMENTO ANULADO${c.voidReason ? `: ${c.voidReason}` : ""}`, PAGE_W / 2).down(9);
+  }
+
+  s.font(11);
+  for (const paragraph of c.body.split(/\n/)) {
+    if (!paragraph.trim()) {
+      s.down(3);
+      continue;
+    }
+    const lines = s.doc.splitTextToSize(safe(paragraph), WIDTH) as string[];
+    for (const line of lines) {
+      s.room(s.line + 2);
+      s.doc.text(line, MARGIN, s.y);
+      s.down(s.line + 0.6);
+    }
+    s.down(1.5);
+  }
+
+  // Firmas: el consentimiento lo firman el paciente (o su representante) y el médico; lo demás, solo el médico.
+  s.room(48).down(26);
+  const doctorLines = [c.doctor.fullName, c.doctor.specialty ?? "", c.doctor.professionalId ?? ""].filter(Boolean);
+  const signature = (x: number, lines: string[]) => {
+    s.doc.setLineWidth(0.25);
+    s.doc.line(x - 34, s.y, x + 34, s.y);
+    lines.forEach((line, i) => s.doc.text(safe(line), x, s.y + 4.5 + i * 4.4, { align: "center" }));
+  };
+  s.font(9.5);
+  if (c.kind === "consentimiento") {
+    const patientName = fullName(c.patient);
+    signature(MARGIN + 40, [patientName, formatDoc(c.patient.docType, c.patient.docNumber), c.patient.guardianName ? `o su representante: ${c.patient.guardianName}` : "Paciente o representante"]);
+    signature(RIGHT - 40, [...doctorLines, "Firma y sello"]);
+  } else {
+    signature(PAGE_W / 2, [...doctorLines, "Firma y sello"]);
+  }
+  return s.blob();
+}
+
 export const pdfName = (text: string) => `${text.replace(/[^\p{L}\p{N} ._-]/gu, "").trim()}.pdf`;
 
 /**

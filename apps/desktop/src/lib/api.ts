@@ -165,3 +165,56 @@ export async function restoreFromFile(file: File, recoveryKey: string, setupCode
   if (!response.ok) throw await failure(response, "No se pudo restaurar el respaldo.");
   return (await response.json()) as { clinic: string | null; createdAt: string };
 }
+
+/* ───────────── Documentos adjuntos ───────────── */
+
+/** Sube un archivo a la ficha de un paciente. */
+export async function uploadDocument(meta: { patientId: string; kind: string; title: string; notes: string }, file: File): Promise<{ id: string }> {
+  const query = new URLSearchParams({ ...meta, fileName: file.name }).toString();
+  let response: Response;
+  try {
+    response = await fetch(`${getServerUrl()}/api/documents?${query}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream", authorization: `Bearer ${tokenStore.get() ?? ""}` },
+      body: file,
+    });
+  } catch {
+    throw new Error("No se pudo conectar con el servidor local.");
+  }
+  if (!response.ok) throw await failure(response, "No se pudo adjuntar el documento.");
+  return (await response.json()) as { id: string };
+}
+
+/**
+ * Abre un adjunto. En teléfonos se entrega por el menú de compartir (ver, guardar, imprimir);
+ * en computadoras se abre en otra pestaña.
+ */
+export async function openDocument(id: string, title: string): Promise<void> {
+  const response = await fetch(`${getServerUrl()}/api/documents/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${tokenStore.get() ?? ""}` } });
+  if (!response.ok) throw await failure(response, "No se pudo abrir el documento.");
+  const blob = await response.blob();
+  const extension = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[blob.type] ?? "bin";
+  const filename = `${title.replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "documento"}.${extension}`;
+  const open = () => {
+    const url = URL.createObjectURL(blob);
+    if (!window.open(url, "_blank")) {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 120_000);
+  };
+  const file = new File([blob], filename, { type: blob.type });
+  if (window.matchMedia("(pointer: coarse)").matches && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) open();
+    }
+    return;
+  }
+  open();
+}

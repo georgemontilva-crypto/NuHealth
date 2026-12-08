@@ -18,6 +18,7 @@ import {
 import type {
   AdmissionStatus,
   AppointmentStatus,
+  CertificateKind,
   CashCount,
   CashMovementKind,
   CashSessionStatus,
@@ -26,6 +27,7 @@ import type {
   Diagnosis,
   DischargeKind,
   DocType,
+  DocumentKind,
   InpatientNoteKind,
   LabFlag,
   LabOrderStatus,
@@ -582,4 +584,60 @@ export const admissionNotes = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("admission_notes_idx").on(t.admissionId, t.createdAt)],
+);
+
+/* ───────────── Documentos ───────────── */
+
+/**
+ * Archivos adjuntos a la ficha (consentimientos firmados, estudios, identificación). El contenido
+ * se guarda dentro de la base, en base64, para que viaje en los respaldos igual que todo lo demás.
+ * No se modifican ni se borran: un adjunto equivocado se anula con su motivo.
+ */
+export const patientDocuments = pgTable(
+  "patient_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    kind: text("kind").$type<DocumentKind>().notNull(),
+    title: text("title").notNull(),
+    fileName: text("file_name").notNull().default(""),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    content: text("content").notNull(),
+    notes: text("notes").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    voidedBy: uuid("voided_by").references(() => users.id),
+    voidedAt: ts("voided_at"),
+    voidReason: text("void_reason"),
+  },
+  (t) => [index("patient_documents_idx").on(t.patientId, t.createdAt)],
+);
+
+/** Documentos que emite la clínica: constancias, reposos, referencias, informes y consentimientos para firmar. */
+export const certificates = pgTable(
+  "certificates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: serial("number").notNull().unique(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    doctorId: uuid("doctor_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").$type<CertificateKind>().notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    restFrom: date("rest_from"),
+    restDays: integer("rest_days"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    voidedBy: uuid("voided_by").references(() => users.id),
+    voidedAt: ts("voided_at"),
+    voidReason: text("void_reason"),
+  },
+  (t) => [index("certificates_idx").on(t.patientId, t.createdAt)],
 );

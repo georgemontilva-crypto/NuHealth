@@ -342,6 +342,14 @@ export function DispenseModal({
   const total = lines.reduce((sum, l) => sum + (byId(l.productId)?.priceMinor ?? 0) * (Number(l.quantity) || 0), 0);
   const canCharge = Boolean(currency && patientId && total > 0);
 
+  // Alergias del paciente frente a lo que se va a despachar.
+  const productIds = lines.map((l) => l.productId);
+  const allergy = useQuery(trpc.pharmacy.allergyCheck.queryOptions({ patientId: patientId ?? "", productIds }, { enabled: Boolean(patientId) && productIds.length > 0 }));
+  const warnings = patientId && productIds.length > 0 ? (allergy.data?.warnings ?? []) : [];
+  const [acknowledged, setAcknowledged] = useState(false);
+  const warned = warnings.map((w) => w.drug).join("|");
+  useEffect(() => setAcknowledged(false), [warned, patientId]);
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const parsed = dispenseInput.safeParse({
@@ -350,6 +358,7 @@ export function DispenseModal({
       items: lines.map((l) => ({ productId: l.productId, quantity: Number(l.quantity) || 0 })),
       notes,
       createCharge: charge && canCharge,
+      acknowledgeAllergies: warnings.length > 0 && acknowledged,
     });
     if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Revisa los datos");
     setError(null);
@@ -459,13 +468,28 @@ export function DispenseModal({
           </div>
         ) : null}
 
+        {warnings.length > 0 ? (
+          <div className="space-y-3 rounded-2xl border-2 border-ink p-4">
+            <p className="text-[15px] font-semibold">Alerta de alergia</p>
+            <p className="text-sm font-medium">Alergias registradas: {allergy.data?.allergies}</p>
+            <ul className="list-disc space-y-1 pl-5 text-sm">
+              {warnings.map((w) => (
+                <li key={w.drug}>{w.message}</li>
+              ))}
+            </ul>
+            <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
+              <p className="text-sm font-medium">Revisé la alergia y despacho igual</p>
+              <Switch checked={acknowledged} onChange={setAcknowledged} label="Revisé la alergia y despacho igual" />
+            </div>
+          </div>
+        ) : null}
         {error ? <Notice>{error}</Notice> : null}
         {dispense.isError ? <Notice>{errorMessage(dispense.error)}</Notice> : null}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onClose}>
             Cancelar
           </Button>
-          <Button type="submit" loading={dispense.isPending}>
+          <Button type="submit" loading={dispense.isPending} disabled={warnings.length > 0 && !acknowledged}>
             Despachar
           </Button>
         </div>

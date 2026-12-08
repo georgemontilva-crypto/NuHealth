@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { BUSY_APPOINTMENT_STATUSES, EMPTY_VITALS, addendumInput, consultationInput } from "@nuhealth/shared";
+import { BUSY_APPOINTMENT_STATUSES, EMPTY_VITALS, addendumInput, allergyWarnings, consultationInput } from "@nuhealth/shared";
 import type { Executor } from "../db/client";
 import { appointments, consultationAddenda, consultations, patients, users } from "../db/schema";
 import { audit } from "../lib/audit";
@@ -165,12 +165,22 @@ export const consultationsRouter = router({
   ),
 
   /** Guarda y firma. Desde aquí la consulta ya no se puede cambiar. */
-  sign: edit.input(z.object({ id: z.uuid(), data: consultationInput })).mutation(({ ctx, input }) =>
+  sign: edit.input(z.object({ id: z.uuid(), data: consultationInput, acknowledgeAllergies: z.boolean().default(false) })).mutation(({ ctx, input }) =>
     ctx.db.transaction(async (tx) => {
       const current = await ownDraft(tx, input.id, ctx.user);
       if (!input.data.reason) throw new TRPCError({ code: "BAD_REQUEST", message: "Escribe el motivo de consulta antes de firmar." });
       if (input.data.diagnoses.length === 0) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Agrega al menos un diagnóstico antes de firmar." });
+      }
+      // Alergias: si algo del récipe choca con lo registrado, hay que confirmarlo expresamente.
+      const [patient] = await tx
+        .select({ recordNumber: patients.recordNumber, allergies: patients.allergies })
+        .from(patients)
+        .where(eq(patients.id, current.patientId))
+        .limit(1);
+      const warnings = allergyWarnings(patient?.allergies, input.data.prescription.map((item) => item.drug));
+      if (warnings.length > 0 && !input.acknowledgeAllergies) {
+        throw new TRPCError({ code: "CONFLICT", message: `Alerta de alergia. ${warnings.map((w) => w.message).join(" ")}` });
       }
       const now = new Date();
       await tx
@@ -185,7 +195,15 @@ export const consultationsRouter = router({
           .set({ status: "atendida", updatedAt: now })
           .where(and(eq(appointments.id, current.appointmentId), inArray(appointments.status, [...BUSY_APPOINTMENT_STATUSES])));
       }
-      const [patient] = await tx.select({ recordNumber: patients.recordNumber }).from(patients).where(eq(patients.id, current.patientId)).limit(1);
+      if (warnings.length > 0) {
+        await audit(tx, {
+          user: ctx.user,
+          action: "consultation.allergy_override",
+          entity: "consultation",
+          entityId: input.id,
+          detail: { recordNumber: patient?.recordNumber ?? null, allergies: patient?.allergies ?? null, drugs: warnings.map((w) => w.drug) },
+        });
+      }
       await audit(tx, {
         user: ctx.user,
         action: "consultation.signed",

@@ -49,4 +49,6 @@ export const dispenseInput = z.object({
   notes: text(300),
   /** Deja un cobro pendiente en Caja por lo despachado (hace falta paciente y caja configurada). */
   createCharge: z.boolean().default(false),
+  /** Quien despacha confirma que vio la alerta de alergia y despacha igual. */
+  acknowledgeAllergies: z.boolean().default(false),
 });

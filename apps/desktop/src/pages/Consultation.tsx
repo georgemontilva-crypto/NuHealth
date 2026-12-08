@@ -3,6 +3,7 @@ import { ChevronLeft, Lock, Plus, Printer, Share2, Stethoscope, Trash2, Triangle
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
+  allergyWarnings,
   DIAGNOSIS_KINDS,
   DIAGNOSIS_KIND_LABELS,
   SEX_LABELS,
@@ -18,7 +19,7 @@ import { PatientLab } from "../components/LabOrder";
 import { DispenseRecipeButton } from "../components/PharmacyModals";
 import RecipePrint from "../components/RecipePrint";
 import Select from "../components/Select";
-import { Badge, Button, Card, CardTitle, EmptyState, Field, IconButton, Input, Modal, Notice, Spinner, Textarea } from "../components/ui";
+import { Badge, Button, Card, CardTitle, EmptyState, Field, IconButton, Input, Modal, Notice, Spinner, Switch, Textarea } from "../components/ui";
 import { errorMessage, queryClient, trpcClient, useTRPC, type Outputs } from "../lib/api";
 import { age, formatDateTime, formatDoc, formatLongDate, formatTime, fullName, recordNo } from "../lib/format";
 import { usePrintOrShare } from "../lib/print";
@@ -246,8 +247,13 @@ function Editor({ c }: { c: Consultation }) {
     if (!payload.data.reason) return setError("Escribe el motivo de consulta antes de firmar.");
     if (payload.data.diagnoses.length === 0) return setError("Agrega al menos un diagnóstico antes de firmar.");
     setError(null);
+    setAcknowledged(false);
     setConfirming(true);
   };
+
+  // Alergias: se compara cada medicamento del récipe con lo registrado en la ficha.
+  const warnings = allergyWarnings(c.patient.allergies, draft.prescription.map((p) => p.drug));
+  const [acknowledged, setAcknowledged] = useState(false);
 
   const imc = bmi(parseNumber(draft.vitals.weightKg), parseNumber(draft.vitals.heightCm));
   const status = save.isPending ? "Guardando…" : dirty ? "Cambios sin guardar" : savedAt ? `Guardado a las ${formatTime(savedAt)}` : "Borrador";
@@ -381,6 +387,14 @@ function Editor({ c }: { c: Consultation }) {
                     <Trash2 className="size-[18px]" />
                   </IconButton>
                 </div>
+                {warnings
+                  .filter((w) => w.drug === p.drug)
+                  .slice(0, 1)
+                  .map((w) => (
+                    <div key={w.match} className="mt-2">
+                      <Notice>Alerta de alergia. {w.message}</Notice>
+                    </div>
+                  ))}
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   <Input
                     aria-label={`Presentación y cantidad del medicamento ${i + 1}`}
@@ -451,6 +465,24 @@ function Editor({ c }: { c: Consultation }) {
         <Modal title="Firmar consulta" subtitle="Una vez firmada no se puede modificar ni borrar." onClose={() => setConfirming(false)} size="sm">
           <div className="space-y-4">
             <p className="text-[15px] text-ink-2">Si después hace falta corregir o ampliar algo, se agrega como nota adicional y queda con tu nombre y la fecha.</p>
+            {warnings.length > 0 ? (
+              <div className="space-y-3 rounded-2xl border-2 border-ink p-4">
+                <p className="flex items-center gap-2 text-[15px] font-semibold">
+                  <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                  Alerta de alergia
+                </p>
+                <p className="text-sm font-medium">Alergias registradas: {c.patient.allergies}</p>
+                <ul className="list-disc space-y-1 pl-5 text-sm">
+                  {warnings.map((w) => (
+                    <li key={w.drug}>{w.message}</li>
+                  ))}
+                </ul>
+                <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
+                  <p className="text-sm font-medium">Revisé la alergia y mantengo el récipe</p>
+                  <Switch checked={acknowledged} onChange={setAcknowledged} label="Revisé la alergia y mantengo el récipe" />
+                </div>
+              </div>
+            ) : null}
             {sign.isError ? <Notice>{errorMessage(sign.error)}</Notice> : null}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button variant="secondary" onClick={() => setConfirming(false)}>
@@ -458,9 +490,10 @@ function Editor({ c }: { c: Consultation }) {
               </Button>
               <Button
                 loading={sign.isPending}
+                disabled={warnings.length > 0 && !acknowledged}
                 onClick={() => {
                   const payload = toPayload(draft);
-                  if (payload.ok) sign.mutate({ id: c.id, data: payload.data });
+                  if (payload.ok) sign.mutate({ id: c.id, data: payload.data, acknowledgeAllergies: warnings.length > 0 && acknowledged });
                 }}
               >
                 Firmar

@@ -4,6 +4,8 @@ export * from "./money";
 export * from "./countries";
 export * from "./lab";
 export * from "./pharmacy";
+export * from "./allergies";
+export * from "./documents";
 import { COUNTRY_CODES } from "./countries";
 
 /* ───────────── Roles y permisos ───────────── */
@@ -57,6 +59,8 @@ export const PERMISSIONS = [
   "inpatient.note",
   "inpatient.admit",
   "inpatient.manage",
+  "documents.view",
+  "documents.add",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -64,16 +68,16 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
   // Hospitalización: el médico ingresa, evoluciona, indica y egresa; enfermería ve el censo y escribe sus notas;
   // recepción ve qué camas están ocupadas (sin las notas clínicas). Configurar camas es de administración.
-  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request", "pharmacy.view", "inpatient.view", "inpatient.note", "inpatient.admit"],
+  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request", "pharmacy.view", "inpatient.view", "inpatient.note", "inpatient.admit", "documents.view", "documents.add"],
   // Enfermería consulta la historia pero no escribe ni firma consultas.
-  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view", "inpatient.view", "inpatient.note"],
+  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view", "inpatient.view", "inpatient.note", "documents.view", "documents.add"],
   // Cobrar incluye registrar pagos y actualizar la tasa del día; configurar monedas, precios y anular es de administración.
   // Recepción registra órdenes de laboratorio (pacientes que llegan con una indicación), pero no ve resultados de la historia.
-  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request", "inpatient.view"],
+  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request", "inpatient.view", "documents.view", "documents.add"],
   caja: ["patients.view", "agenda.view", "billing.view", "billing.charge"],
   laboratorio: ["patients.view", "lab.view", "lab.request", "lab.result", "lab.manage"],
   farmacia: ["patients.view", "pharmacy.view", "pharmacy.dispense", "pharmacy.manage"],
-  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view", "pharmacy.view", "inpatient.view"],
+  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view", "pharmacy.view", "inpatient.view", "documents.view"],
 };
 
 export function can(role: Role, permission: Permission): boolean {
@@ -516,6 +520,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "backup.downloaded": "Respaldo descargado",
   "backup.restored": "Sistema restaurado desde un respaldo",
   "license.installed": "Licencia instalada",
+  "consultation.allergy_override": "Receta firmada con alerta de alergia",
+  "pharmacy.allergy_override": "Despacho con alerta de alergia",
+  "document.uploaded": "Documento adjuntado a una ficha",
+  "document.viewed": "Documento adjunto abierto",
+  "document.voided": "Documento adjunto anulado",
+  "certificate.issued": "Documento emitido (constancia, reposo, referencia…)",
+  "certificate.viewed": "Documento emitido abierto",
+  "certificate.voided": "Documento emitido anulado",
   "inpatient.bed_saved": "Cama modificada",
   "inpatient.admitted": "Paciente hospitalizado",
   "inpatient.viewed": "Hospitalización abierta",
@@ -524,4 +536,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.discharged": "Egreso de hospitalización",
 };
 
-export const APP_VERSION = "0.14.0";
+export const APP_VERSION = "0.15.0";

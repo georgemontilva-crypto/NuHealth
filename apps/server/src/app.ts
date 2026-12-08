@@ -1,17 +1,19 @@
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import cors from "cors";
 import express, { type Express } from "express";
-import { can } from "@nuhealth/shared";
+import { MAX_DOCUMENT_BYTES, can } from "@nuhealth/shared";
 import type { Config } from "./config";
 import type { Database } from "./db/client";
 import { auditNow } from "./lib/audit";
 import { BackupError, backupPath, effectiveBackupDir, getBackupSettings, restoreBackup } from "./lib/backup";
+import { licenseStatus, readOnlyMessage } from "./lib/license";
 import { resolveSession } from "./lib/sessions";
 import { checkSetupCode, clearSetupCode } from "./lib/setupCode";
 import type { TlsMaterial } from "./lib/tls";
 import { certificatePage } from "./lib/tlsPage";
 import { findUiDir } from "./paths";
 import { appRouter } from "./router";
+import { DocumentError, loadDocument, storeDocument } from "./routers/documents";
 import type { Context } from "./trpc";
 
 function bearerToken(header: string | undefined): string | null {
@@ -92,6 +94,51 @@ export function createApp(database: Database, config: Config, serverId: string, 
     }
     await auditNow(database.db, { user: session.user, action: "backup.downloaded", detail: { file: req.params.name } });
     res.download(file, req.params.name);
+  });
+
+  /* Documentos adjuntos a la ficha. El archivo viaja tal cual; sus datos, en la dirección. */
+  const documentFailure = (res: express.Response, error: unknown) => {
+    if (error instanceof DocumentError) {
+      res.status(error.status).json({ error: error.message });
+    } else {
+      console.error("Documento:", error);
+      res.status(500).json({ error: "No se pudo procesar el documento." });
+    }
+  };
+  app.post("/api/documents", express.raw({ type: () => true, limit: MAX_DOCUMENT_BYTES + 1024 }), async (req, res) => {
+    const token = bearerToken(req.headers.authorization);
+    const session = token ? await resolveSession(database.db, config, token) : null;
+    if (!session) {
+      res.status(401).json({ error: "Tu sesión terminó. Inicia sesión de nuevo." });
+      return;
+    }
+    try {
+      const license = await licenseStatus(database.db, { publicKey: config.licensePublicKey, serverId, trialDays: config.trialDays, graceDays: config.graceDays });
+      if (license.readOnly) throw new DocumentError(readOnlyMessage(license), 403);
+      const meta = { patientId: req.query.patientId, kind: req.query.kind, title: req.query.title, notes: req.query.notes ?? "", fileName: req.query.fileName ?? "" };
+      res.json(await storeDocument(database.db, session.user, meta, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)));
+    } catch (error) {
+      documentFailure(res, error);
+    }
+  });
+  app.get("/api/documents/:id", async (req, res) => {
+    const token = bearerToken(req.headers.authorization);
+    const session = token ? await resolveSession(database.db, config, token) : null;
+    if (!session) {
+      res.status(401).json({ error: "Tu sesión terminó. Inicia sesión de nuevo." });
+      return;
+    }
+    try {
+      const file = await loadDocument(database.db, session.user, req.params.id);
+      res.setHeader("Content-Type", file.mimeType);
+      res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
+      res.setHeader("Cache-Control", "no-store");
+      // Un adjunto nunca debe poder ejecutar nada en el navegador.
+      res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+      res.send(file.bytes);
+    } catch (error) {
+      documentFailure(res, error);
+    }
   });
 
   /* Restauración en una instalación nueva. Solo funciona mientras no exista ningún usuario. */
