@@ -25,7 +25,7 @@ export default function Connect({ onRetry }: { onRetry: () => void }) {
       </div>
       {isDesktopApp ? (
         <form onSubmit={onSubmit} className="space-y-4">
-          <Field label="Dirección del servidor" hint="Ejemplo: http://192.168.1.10:4400">
+          <Field label="Dirección del servidor" hint="En el equipo del servidor: http://localhost:4400. Desde otro equipo: https://192.168.1.10:4443">
             <Input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" spellCheck={false} autoCapitalize="none" />
           </Field>
           <Button type="submit" size="lg" className="w-full">

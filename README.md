@@ -27,10 +27,10 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |
-| App de escritorio (Tauri) | Estructura lista; se compila en GitHub Actions |
+| App de escritorio (Tauri) | Funciona; se compila y se prueba en GitHub Actions |
 | Conexión cifrada en la red local (HTTPS con certificado propio de la clínica) | Funciona |
 | Datos en el equipo: aviso si el disco del servidor no está cifrado (BitLocker o FileVault) y claves protegidas por Windows (DPAPI) | Funciona |
-| Instalador con servidor incluido | Pendiente |
+| Instalador de Windows con el servidor incluido: arranca solo con el equipo, datos en ProgramData, cortafuegos, actualización sin perder datos | Funciona |
 
 ## Requisitos
 
@@ -191,13 +191,23 @@ Sin `DATABASE_URL` el servidor usa la base embebida dentro del contenedor y los 
 /packages/**
 ```
 
-## App de escritorio
+## Instalador de Windows
 
-El instalador de Windows se compila en GitHub: pestaña **Actions** → **Instalador de Windows** → **Run workflow**. Al terminar, el `.exe` queda en la sección **Artifacts** de esa ejecución.
+El instalador deja todo funcionando en la computadora que hará de servidor de la clínica, sin abrir PowerShell ni instalar nada más:
 
-Por ahora la app de escritorio es la ventana de la interfaz y se conecta a un servidor local que ya esté corriendo (`npm start`). El instalador que incluye el servidor y la base de datos es parte de lo pendiente.
+- Copia la app, el servidor, la base de datos embebida y el programa que lo ejecuta.
+- Registra el servidor para que **arranque solo al encender el equipo** (sin que nadie inicie sesión) y se levante de nuevo si se cae. Es la tarea programada "NuHealth Servidor", que corre con la cuenta del sistema.
+- Guarda los datos en `C:\ProgramData\NuHealth`, accesibles solo para el sistema y los administradores del equipo. Los mensajes del servidor quedan en `servidor.log` dentro de esa carpeta.
+- Abre en el cortafuegos los puertos 4400 y 4443 para redes privadas. Si la red de la clínica está marcada como pública en Windows, hay que marcarla como privada para que entren los demás equipos.
+- Instalar una versión nueva encima actualiza el programa y conserva los datos. Desinstalar detiene el servidor y **no borra los datos**.
 
-Para compilarla en tu PC necesitas además [Rust](https://rustup.rs) y las herramientas de compilación de Visual Studio:
+Para obtenerlo: pestaña **Actions** → **Instalador de Windows** → la ejecución más reciente → **Artifacts**. Cada compilación instala el resultado en la máquina de GitHub y comprueba que el servidor arranca, que una actualización conserva los datos y que la desinstalación no los borra.
+
+Pide permisos de administrador al instalar. Como el instalador no está firmado con un certificado de editor, Windows muestra el aviso "Windows protegió su PC": se pulsa **Más información → Ejecutar de todas formas**.
+
+En los demás equipos de la clínica no hace falta instalar nada: se entra con el navegador por la dirección segura (ver **Conexión segura**).
+
+Para compilar la app en tu PC necesitas además [Rust](https://rustup.rs) y las herramientas de compilación de Visual Studio:
 
 ```powershell
 npm run tauri -- dev
@@ -207,4 +217,4 @@ npm run tauri -- dev
 
 Ya está: contraseñas con Argon2id, sesiones con token que solo se guarda como hash, bloqueo por intentos fallidos, permisos por rol en cada operación del servidor, auditoría inmutable, conexión cifrada en la red local, respaldos cifrados y licencias firmadas con Ed25519.
 
-Falta antes de usarlo con pacientes reales: el instalador con el servidor como servicio de Windows, activar BitLocker en el equipo del servidor, y revisión legal.
+Falta antes de usarlo con pacientes reales: activar BitLocker en el equipo del servidor, activar la verificación de licencias, firmar el instalador y revisión legal.

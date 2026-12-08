@@ -1,0 +1,7 @@
+Aquí se arma el servidor que el instalador de Windows copia a la computadora de la clínica.
+El contenido se genera con:
+
+    npm run build
+    node apps/server/package.mjs
+
+Solo este archivo se guarda en el repositorio.

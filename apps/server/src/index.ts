@@ -6,6 +6,7 @@ import { config } from "./config";
 import { openDatabase } from "./db/client";
 import { startBackupScheduler } from "./lib/backup";
 import { computeServerId } from "./lib/license";
+import { logToFile } from "./lib/logfile";
 import { ensureTls, type TlsMaterial } from "./lib/tls";
 import { findUiDir } from "./paths";
 
@@ -15,6 +16,8 @@ function lanAddresses(): string[] {
     .filter((net) => net.family === "IPv4" && !net.internal)
     .map((net) => net.address);
 }
+
+if (process.env.NUHEALTH_LOG_FILE) logToFile(process.env.NUHEALTH_LOG_FILE);
 
 const database = await openDatabase({ databaseUrl: config.databaseUrl, dataDir: config.dataDir });
 const serverId = computeServerId(config.dataDir);

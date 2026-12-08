@@ -1,14 +1,18 @@
 name: Instalador de Windows
 
-# Compila la app de escritorio y deja el instalador (.exe) como archivo descargable.
-# Se ejecuta a mano desde la pestaña Actions, al publicar una etiqueta v* o cuando cambia la app de escritorio.
+# Compila el instalador (.exe) con el servidor incluido, lo instala en la propia máquina de
+# compilación para comprobar que el servidor arranca solo, y lo deja como archivo descargable.
+# Se ejecuta a mano desde la pestaña Actions, al publicar una etiqueta v* o cuando cambia algo del programa.
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
     branches: [main]
     paths:
-      - "apps/desktop/src-tauri/**"
+      - "apps/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/instalador-windows.yml"
 
 jobs:
@@ -21,6 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -29,12 +34,65 @@ jobs:
           workspaces: apps/desktop/src-tauri
 
       - name: Instalar dependencias
-        run: npm install
+        run: npm ci
+
+      - name: Compilar interfaz y servidor
+        run: npm run build
+
+      - name: Empaquetar el servidor
+        run: node apps/server/package.mjs
 
       - name: Compilar instalador
         run: npm run tauri -- build
 
+      - name: Probar la instalación
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Write-Output "Instalando $($installer.Name) ($([math]::Round($installer.Length / 1MB)) MB)"
+          Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
+          $dir = "C:\Program Files\NuHealth"
+          Get-ChildItem $dir | Select-Object Name, Length | Format-Table
+          if (-not (Test-Path "$dir\servidor\index.mjs")) { throw "El servidor no quedó instalado en $dir\servidor" }
+
+          $task = Get-ScheduledTask -TaskName "NuHealth Servidor"
+          Write-Output "Tarea: $($task.State), usuario $($task.Principal.UserId)"
+          $ok = $false
+          foreach ($i in 1..40) {
+            try { if ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4400/health -TimeoutSec 3).StatusCode -eq 200) { $ok = $true; break } } catch { Start-Sleep 3 }
+          }
+          Get-Content C:\ProgramData\NuHealth\servidor.log -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "El servidor instalado no responde" }
+
+          # La interfaz, la configuración inicial y el inicio de sesión funcionan con el servidor instalado.
+          $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:4400/
+          if ($page.Content -notmatch "NuHealth") { throw "El servidor no entrega la interfaz" }
+          $setup = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:4400/trpc/system.setup -ContentType "application/json" -Body '{"json":{"clinicName":"Clinica de prueba","fullName":"Ana Perez","username":"admin","password":"ClaveSegura2026"}}'
+          if (-not $setup.result.data.json.token) { throw "La configuración inicial falló" }
+          $headers = @{ authorization = "Bearer $($setup.result.data.json.token)" }
+          $protection = Invoke-RestMethod -Uri http://127.0.0.1:4400/trpc/system.protection -Headers $headers
+          Write-Output "Claves: $($protection.result.data.json.secrets) · Disco: $($protection.result.data.json.disk.state)"
+          if ($protection.result.data.json.secrets -ne "windows") { throw "Las claves no quedaron protegidas por Windows" }
+          $key = Get-Content C:\ProgramData\NuHealth\tls\servidor.clave.pem -Raw
+          if ($key -match "PRIVATE KEY") { throw "La clave de la conexión cifrada quedó sin proteger" }
+          if (-not (Get-NetFirewallRule -DisplayName "NuHealth (servidor)" -ErrorAction SilentlyContinue)) { throw "Falta la regla del cortafuegos" }
+
+          # Reinstalar encima (una actualización) conserva los datos y vuelve a levantar el servidor.
+          Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
+          $status = Invoke-RestMethod -Uri http://127.0.0.1:4400/trpc/system.status
+          if (-not $status.result.data.json.initialized) { throw "La actualización perdió los datos" }
+          Write-Output "Actualización correcta: la clínica '$($status.result.data.json.clinicName)' sigue ahí."
+
+          # Desinstalar detiene el servidor y conserva los datos.
+          $uninstaller = Get-ChildItem "$dir\uninstall.exe"
+          Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait
+          Start-Sleep 5
+          if (Get-ScheduledTask -TaskName "NuHealth Servidor" -ErrorAction SilentlyContinue) { throw "La desinstalación dejó el arranque automático" }
+          if (-not (Test-Path C:\ProgramData\NuHealth\pg)) { throw "La desinstalación borró los datos" }
+          Write-Output "Desinstalación correcta: los datos siguen en C:\ProgramData\NuHealth"
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: NuHealth-instalador-windows
           path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
