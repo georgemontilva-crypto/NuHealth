@@ -610,6 +610,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "portal.appointment_requested": "Cita pedida desde la app",
   "portal.appointment_confirmed": "Cita confirmada desde la app",
   "portal.appointment_cancelled": "Cita cancelada desde la app",
+  "portal.approval_requested": "Firma o aprobación pedida por la app",
+  "portal.approval_cancelled": "Solicitud de firma o aprobación retirada",
+  "portal.consent_signed": "Consentimiento firmado desde la app",
+  "portal.consent_declined": "Consentimiento no aceptado desde la app",
+  "portal.charge_approved": "Cobro aprobado desde la app",
+  "portal.charge_declined": "Cobro no aprobado desde la app",
   "inpatient.bed_saved": "Cama modificada",
   "inpatient.admitted": "Paciente hospitalizado",
   "inpatient.viewed": "Hospitalización abierta",
@@ -623,4 +629,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.21.0";
+export const APP_VERSION = "0.22.0";

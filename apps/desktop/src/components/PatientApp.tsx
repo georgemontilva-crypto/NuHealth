@@ -1,11 +1,12 @@
 import { portalSettingsInput } from "@nuhealth/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { RefreshCw, ShieldCheck, Smartphone } from "lucide-react";
+import { FileSignature, Receipt, RefreshCw, ShieldCheck, Smartphone, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { errorMessage, queryClient, useTRPC } from "../lib/api";
 import { formatDateTime } from "../lib/format";
 import { useCan } from "../lib/session";
-import { Badge, Button, Card, CardTitle, Field, Input, Modal, Notice, Spinner, Switch, cn } from "./ui";
+import Select from "./Select";
+import { Badge, Button, Card, CardTitle, Field, IconButton, Input, Modal, Notice, Spinner, Switch, cn } from "./ui";
 
 const DAYS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const ACCESS_LABELS = { sin_acceso: "Sin acceso", invitado: "Código entregado", codigo_vencido: "Código vencido", activo: "App activa", revocado: "Acceso retirado" } as const;
@@ -155,6 +156,121 @@ export function PatientAppCard() {
   );
 }
 
+const APPROVAL_LABELS = { pendiente: "Esperando al paciente", aprobado: "Aprobado", rechazado: "No aceptado", cancelado: "Retirada" } as const;
+
+/** Lo que se le pidió al paciente firmar o aprobar desde la app, y el botón para pedir algo nuevo. */
+function Approvals({ patientId }: { patientId: string }) {
+  const trpc = useTRPC();
+  const data = useQuery(trpc.portal.approvals.queryOptions({ patientId }, { refetchInterval: 30_000 }));
+  const [asking, setAsking] = useState(false);
+  const [pick, setPick] = useState("");
+  const [viewing, setViewing] = useState<string | null>(null);
+  const refresh = () => queryClient.invalidateQueries();
+  const request = useMutation(trpc.portal.requestApproval.mutationOptions({ onSuccess: () => (setAsking(false), setPick(""), refresh()) }));
+  const cancel = useMutation(trpc.portal.cancelApproval.mutationOptions({ onSuccess: refresh }));
+  if (!data.data) return null;
+  const { requests, consents, charges } = data.data;
+  const options = [...consents.map((c) => ({ value: `c:${c.id}`, label: c.label })), ...charges.map((c) => ({ value: `p:${c.id}`, label: c.label }))];
+  const shown = requests.filter((r) => r.status !== "cancelado").slice(0, 8);
+  const open = requests.find((r) => r.id === viewing);
+
+  return (
+    <div className="mt-5 border-t border-line pt-4">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-[15px] font-medium">Firmas y aprobaciones</p>
+        <Button variant="secondary" size="sm" onClick={() => (request.reset(), setAsking(true))}>
+          Pedir
+        </Button>
+      </div>
+      {shown.length === 0 ? (
+        <p className="mt-2 text-sm leading-relaxed text-ink-3">Pídele que firme un consentimiento o apruebe un cobro desde su teléfono.</p>
+      ) : (
+        <ul className="-mx-2 mt-2">
+          {shown.map((r) => (
+            <li key={r.id} className="flex items-center gap-1 border-b border-line last:border-0">
+              <button type="button" onClick={() => setViewing(r.id)} className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-2.5 text-left transition hover:bg-field">
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-field text-ink-2">{r.kind === "consentimiento" ? <FileSignature className="size-[18px]" aria-hidden /> : <Receipt className="size-[18px]" aria-hidden />}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-medium">{r.detail ? `${r.title} · ${r.detail}` : r.title}</span>
+                  <span className="tabular block truncate text-[13px] text-ink-3">{r.respondedAt ? `Respondido el ${formatDateTime(r.respondedAt)}` : `Pedido el ${formatDateTime(r.requestedAt)}`}</span>
+                </span>
+                <Badge solid={r.status === "aprobado"}>{r.status === "aprobado" && r.kind === "consentimiento" ? "Firmado" : APPROVAL_LABELS[r.status]}</Badge>
+              </button>
+              {r.status === "pendiente" ? (
+                <IconButton label={`Retirar la solicitud de ${r.title}`} onClick={() => cancel.mutate({ id: r.id })} className="size-9 bg-transparent">
+                  <X className="size-4" />
+                </IconButton>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {cancel.isError ? <Notice>{errorMessage(cancel.error)}</Notice> : null}
+
+      {asking ? (
+        <Modal title="Pedir firma o aprobación" onClose={() => setAsking(false)}>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (pick) request.mutate(pick.startsWith("c:") ? { certificateId: pick.slice(2) } : { chargeId: pick.slice(2) });
+            }}
+          >
+            {options.length === 0 ? (
+              <p className="text-sm leading-relaxed text-ink-2">No hay nada por pedir. Emite primero el consentimiento en “Constancias y reposos”, o crea el cobro en Caja; después aparecen aquí.</p>
+            ) : (
+              <>
+                <p className="text-sm leading-relaxed text-ink-2">El paciente lo recibe en su app en uno o dos minutos. Un consentimiento lo lee completo y lo firma con el dedo; un cobro lo aprueba viendo cada concepto y el total.</p>
+                <Field label="Qué se le pide">
+                  <Select label="Qué se le pide" value={pick} onChange={setPick} options={options} placeholder="Elegir consentimiento o cobro" />
+                </Field>
+              </>
+            )}
+            {request.isError ? <Notice>{errorMessage(request.error)}</Notice> : null}
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={() => setAsking(false)}>
+                Cancelar
+              </Button>
+              {options.length ? (
+                <Button type="submit" loading={request.isPending} disabled={!pick}>
+                  Enviar a la app
+                </Button>
+              ) : null}
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {open ? (
+        <Modal title={open.title} onClose={() => setViewing(null)}>
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              <Badge solid={open.status === "aprobado"}>{open.status === "aprobado" && open.kind === "consentimiento" ? "Firmado" : APPROVAL_LABELS[open.status]}</Badge>
+              {open.detail ? <Badge>{open.detail}</Badge> : null}
+            </div>
+            <p className="text-sm leading-relaxed text-ink-2">
+              {open.status === "pendiente"
+                ? `Enviado a la app el ${formatDateTime(open.requestedAt)}. Todavía no responde.`
+                : open.status === "aprobado"
+                  ? `${open.kind === "consentimiento" ? "Firmado" : "Aprobado"} por ${open.signerName ?? "el paciente"} el ${open.respondedAt ? formatDateTime(open.respondedAt) : ""}, desde su cuenta de la app.`
+                  : `El paciente respondió que no el ${open.respondedAt ? formatDateTime(open.respondedAt) : ""}.${open.declineReason ? ` Motivo: “${open.declineReason}”.` : ""}`}
+            </p>
+            {open.signature ? (
+              <div className="rounded-[20px] bg-white p-3">
+                <img src={open.signature} alt={`Firma de ${open.signerName ?? "el paciente"}`} className="mx-auto h-28 w-auto" />
+              </div>
+            ) : null}
+            {open.kind === "consentimiento" && open.status === "aprobado" ? <p className="text-[13px] leading-relaxed text-ink-3">La firma sale también en el PDF del documento, en “Constancias y reposos”.</p> : null}
+            <div className="flex justify-end">
+              <Button onClick={() => setViewing(null)}>Cerrar</Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+    </div>
+  );
+}
+
 /** Ficha del paciente: entregar o retirar el acceso a la app y comprobar su identidad. */
 export function PatientAppAccess({ patientId }: { patientId: string }) {
   const trpc = useTRPC();
@@ -217,6 +333,8 @@ export function PatientAppAccess({ patientId }: { patientId: string }) {
           </Button>
         ) : null}
       </div>
+
+      {status === "activo" ? <Approvals patientId={patientId} /> : null}
 
       {code ? (
         <Modal title="Código de activación" onClose={() => setCode(null)}>

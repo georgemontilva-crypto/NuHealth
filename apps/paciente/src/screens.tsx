@@ -1,4 +1,4 @@
-import { CalendarPlus, ChevronRight, MapPin, Phone, Video } from "lucide-react";
+import { CalendarPlus, ChevronRight, FileSignature, MapPin, Phone, Video } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { type Appointment, type LabOrder, type Me, type PatientRequest, api } from "./api";
 import { STEP_SECONDS, identityCode } from "./totp";
@@ -40,14 +40,25 @@ function AppointmentLine({ a }: { a: Appointment }) {
 
 /* ───────────── Inicio ───────────── */
 
-export function Home({ me, patient, go }: { me: Me; patient: Patient; go: (tab: "resultados" | "citas" | "codigo") => void }) {
+export function Home({ me, patient, go }: { me: Me; patient: Patient; go: (tab: "resultados" | "citas" | "codigo" | "firmas") => void }) {
   const next = upcoming(patient.appointments)[0];
   const latest = patient.labOrders[0];
   const pending = me.requests.filter((r) => r.status === "pendiente").length;
+  const approvals = patient.approvals ?? [];
+  const sent = (id: string) => me.requests.some((r) => r.status === "pendiente" && r.payload.approvalId === id);
+  const toAnswer = approvals.filter((a) => a.status === "pendiente" && !sent(a.id));
   const phone = me.clinic.emergencyPhone || me.clinic.phone;
   return (
     <div className="space-y-3">
-      <Title sub={me.clinic.name}>{`Hola, ${patient.firstName.split(" ")[0]}`}</Title>
+      <div className="flex items-start justify-between gap-3">
+        <Title sub={me.clinic.name}>{`Hola, ${patient.firstName.split(" ")[0]}`}</Title>
+        {phone ? (
+          <a href={`tel:${phone.replace(/[^+\d]/g, "")}`} className="mt-1 inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-invert px-4 text-sm font-semibold text-on-invert">
+            <Phone className="size-4" aria-hidden />
+            Emergencia
+          </a>
+        ) : null}
+      </div>
 
       <button type="button" onClick={() => go("citas")} className="block w-full text-left">
         <Card invert>
@@ -70,6 +81,28 @@ export function Home({ me, patient, go }: { me: Me; patient: Patient; go: (tab: 
           )}
         </Card>
       </button>
+
+      {toAnswer.length ? (
+        <button type="button" onClick={() => go("firmas")} className="block w-full text-left">
+          <Card className="flex items-center gap-3 border-2 border-ink">
+            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-invert text-on-invert">
+              <FileSignature className="size-5" aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[16px] font-semibold">{toAnswer.length === 1 ? "La clínica espera tu respuesta" : `La clínica espera ${toAnswer.length} respuestas`}</p>
+              <p className="mt-0.5 truncate text-sm text-ink-2">{toAnswer.map((a) => a.title).join(" · ")}</p>
+            </div>
+            <ChevronRight className="size-5 shrink-0 text-ink-3" aria-hidden />
+          </Card>
+        </button>
+      ) : approvals.length ? (
+        <button type="button" onClick={() => go("firmas")} className="block w-full text-left">
+          <Card className="flex items-center justify-between gap-3 !py-4">
+            <p className="text-[15px] font-medium">Documentos y cobros</p>
+            <ChevronRight className="size-5 shrink-0 text-ink-3" aria-hidden />
+          </Card>
+        </button>
+      ) : null}
 
       {pending ? (
         <Card>

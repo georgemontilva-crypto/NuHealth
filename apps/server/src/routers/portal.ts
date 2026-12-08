@@ -1,11 +1,11 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
-import { portalSettingsInput } from "@nuhealth/shared";
-import { patients, portalAccess } from "../db/schema";
+import { can, formatMoney, portalSettingsInput } from "@nuhealth/shared";
+import { certificates, chargeItems, charges, patients, portalAccess, portalApprovals } from "../db/schema";
 import { audit } from "../lib/audit";
-import { getPortalSettings, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
+import { chargeHash, consentHash, describeApprovals, getPortalSettings, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
 import { sha256 } from "../lib/security";
 import { setSetting } from "../lib/settings";
 import { newTotpSecret, verifyTotp } from "../lib/totp";
@@ -109,6 +109,92 @@ export const portalRouter = router({
       await tx.update(portalAccess).set({ checkinLastStep: step }).where(eq(portalAccess.patientId, input.patientId));
       const [patient] = await tx.select({ recordNumber: patients.recordNumber }).from(patients).where(eq(patients.id, input.patientId)).limit(1);
       await audit(tx, { user: ctx.user, action: "portal.checkin", entity: "patient", entityId: input.patientId, detail: { recordNumber: patient?.recordNumber ?? null } });
+      return { ok: true };
+    }),
+  ),
+
+  /* ───────────── Firmas y aprobaciones ───────────── */
+
+  /**
+   * Lo que se le ha pedido firmar o aprobar a un paciente, y lo que todavía se le puede pedir:
+   * consentimientos emitidos y cobros pendientes que aún no tienen una solicitud viva.
+   */
+  approvals: see.input(z.object({ patientId: z.uuid() })).query(async ({ ctx, input }) => {
+    const seesRecords = can(ctx.user.role, "records.view");
+    const seesBilling = can(ctx.user.role, "billing.view");
+    const rows = await ctx.db.select().from(portalApprovals).where(eq(portalApprovals.patientId, input.patientId)).orderBy(desc(portalApprovals.requestedAt)).limit(60);
+    const visible = rows.filter((r) => (r.kind === "consentimiento" ? seesRecords : seesBilling));
+    const described = await describeApprovals(ctx.db, visible);
+    const live = (id: string | null) => rows.some((r) => (r.certificateId === id || r.chargeId === id) && (r.status === "pendiente" || r.status === "aprobado"));
+    const consents = seesRecords
+      ? await ctx.db
+          .select({ id: certificates.id, number: certificates.number, title: certificates.title, createdAt: certificates.createdAt })
+          .from(certificates)
+          .where(and(eq(certificates.patientId, input.patientId), eq(certificates.kind, "consentimiento"), isNull(certificates.voidedAt)))
+          .orderBy(desc(certificates.createdAt))
+          .limit(30)
+      : [];
+    const bills = seesBilling
+      ? await ctx.db
+          .select({ id: charges.id, number: charges.number, currency: charges.currency, totalMinor: charges.totalMinor, createdAt: charges.createdAt })
+          .from(charges)
+          .where(and(eq(charges.patientId, input.patientId), eq(charges.status, "pendiente")))
+          .orderBy(desc(charges.createdAt))
+          .limit(30)
+      : [];
+    return {
+      requests: visible.flatMap((r) => {
+        const shown = described.get(r.id);
+        const title = shown?.title ?? (r.kind === "consentimiento" ? "Consentimiento" : "Cobro");
+        return [{ id: r.id, kind: r.kind, title, detail: shown?.charge?.total ?? "", status: r.status, requestedAt: r.requestedAt, respondedAt: r.respondedAt, signerName: r.signerName, declineReason: r.declineReason, signature: r.signature, certificateId: r.certificateId }];
+      }),
+      consents: consents.filter((c) => !live(c.id)).map((c) => ({ id: c.id, label: `${c.title} · N.º ${String(c.number).padStart(6, "0")}` })),
+      charges: bills.filter((c) => !live(c.id)).map((c) => ({ id: c.id, label: `Cobro N.º ${String(c.number).padStart(6, "0")} · ${formatMoney(c.totalMinor, c.currency)}` })),
+    };
+  }),
+
+  /** Le pide al paciente que firme un consentimiento o apruebe un cobro desde su app. */
+  requestApproval: invite.input(z.union([z.object({ certificateId: z.uuid() }), z.object({ chargeId: z.uuid() })])).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const consent = "certificateId" in input;
+      if (!can(ctx.user.role, consent ? "records.view" : "billing.view")) throw new TRPCError({ code: "FORBIDDEN", message: "No tienes permiso para pedir esto." });
+      let patientId: string;
+      let hash: string;
+      let number: number;
+      if (consent) {
+        const [cert] = await tx.select().from(certificates).where(eq(certificates.id, input.certificateId)).limit(1);
+        if (!cert || cert.kind !== "consentimiento") throw new TRPCError({ code: "NOT_FOUND", message: "El consentimiento no existe." });
+        if (cert.voidedAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Ese documento está anulado." });
+        [patientId, hash, number] = [cert.patientId, consentHash(cert), cert.number];
+      } else {
+        const [bill] = await tx.select().from(charges).where(eq(charges.id, input.chargeId)).limit(1);
+        if (!bill) throw new TRPCError({ code: "NOT_FOUND", message: "El cobro no existe." });
+        if (bill.status !== "pendiente") throw new TRPCError({ code: "BAD_REQUEST", message: "Solo se pide aprobación de cobros pendientes." });
+        const items = await tx.select().from(chargeItems).where(eq(chargeItems.chargeId, bill.id)).orderBy(asc(chargeItems.position));
+        [patientId, hash, number] = [bill.patientId, chargeHash(bill, items), bill.number];
+      }
+      const [access] = await tx.select({ status: portalAccess.status, recordNumber: patients.recordNumber }).from(portalAccess).innerJoin(patients, eq(patients.id, portalAccess.patientId)).where(eq(portalAccess.patientId, patientId)).limit(1);
+      if (!access || access.status !== "activo") throw new TRPCError({ code: "BAD_REQUEST", message: "El paciente no tiene la app activa." });
+      const target = consent ? eq(portalApprovals.certificateId, input.certificateId) : eq(portalApprovals.chargeId, input.chargeId);
+      const [existing] = await tx.select({ status: portalApprovals.status }).from(portalApprovals).where(and(target, inArray(portalApprovals.status, ["pendiente", "aprobado"]))).limit(1);
+      if (existing) throw new TRPCError({ code: "BAD_REQUEST", message: existing.status === "aprobado" ? "El paciente ya lo aprobó desde la app." : "Ya se le pidió al paciente y está esperando su respuesta." });
+      const [created] = await tx
+        .insert(portalApprovals)
+        .values({ patientId, kind: consent ? "consentimiento" : "cobro", certificateId: consent ? input.certificateId : null, chargeId: consent ? null : input.chargeId, hash, requestedBy: ctx.user.id })
+        .returning({ id: portalApprovals.id });
+      await audit(tx, { user: ctx.user, action: "portal.approval_requested", entity: consent ? "certificate" : "charge", entityId: consent ? input.certificateId : input.chargeId, detail: { recordNumber: access.recordNumber, number, kind: consent ? "consentimiento" : "cobro" } });
+      return created!;
+    }),
+  ),
+
+  /** Retira una solicitud que el paciente todavía no respondió. */
+  cancelApproval: invite.input(z.object({ id: z.uuid() })).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const [row] = await tx.select().from(portalApprovals).where(and(eq(portalApprovals.id, input.id), ne(portalApprovals.status, "cancelado"))).limit(1);
+      if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "La solicitud no existe." });
+      if (row.status !== "pendiente") throw new TRPCError({ code: "BAD_REQUEST", message: "El paciente ya respondió: la respuesta no se puede borrar." });
+      await tx.update(portalApprovals).set({ status: "cancelado", cancelledBy: ctx.user.id, respondedAt: new Date() }).where(eq(portalApprovals.id, input.id));
+      await audit(tx, { user: ctx.user, action: "portal.approval_cancelled", entity: row.kind === "consentimiento" ? "certificate" : "charge", entityId: row.certificateId ?? row.chargeId ?? row.id });
       return { ok: true };
     }),
   ),

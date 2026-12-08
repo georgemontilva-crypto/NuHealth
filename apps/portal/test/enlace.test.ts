@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
@@ -254,6 +255,95 @@ describe("enlace entre la clínica y la app", () => {
     await admin.patients.create({ ...SAMPLE_PATIENT, docNumber: "333" });
     expect(await sync()).toMatchObject({ ok: true });
     expect((await admin.portal.settings()).lastError).toBeNull();
+  });
+
+  it("el paciente firma un consentimiento desde la app y la firma queda en el documento", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    const body = "Yo, María González, declaro que me explicaron el procedimiento de endoscopia digestiva, sus riesgos y alternativas, y autorizo que se realice.";
+    const cert = await admin.certificates.issue({ patientId: maria, kind: "consentimiento", title: "Consentimiento informado", body, restFrom: null, restDays: null });
+    const constancia = await admin.certificates.issue({ patientId: maria, kind: "constancia", title: "Constancia de asistencia", body: "Se hace constar que asistió a consulta.", restFrom: null, restDays: null });
+    await expect(admin.portal.requestApproval({ certificateId: constancia.id })).rejects.toThrow(/no existe/);
+
+    const offer = await admin.portal.approvals({ patientId: maria });
+    expect(offer.consents.map((c) => c.id)).toEqual([cert.id]);
+    const request = await admin.portal.requestApproval({ certificateId: cert.id });
+    await expect(admin.portal.requestApproval({ certificateId: cert.id })).rejects.toThrow(/esperando su respuesta/);
+    expect((await admin.portal.approvals({ patientId: maria })).consents).toEqual([]);
+    await sync();
+
+    const shown = (await api("/api/me", { token: mariaToken })).body.patient.approvals;
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({ id: request.id, kind: "consentimiento", title: "Consentimiento informado", body, status: "pendiente", by: "Ana Pérez" });
+    const signature = `data:image/png;base64,${Buffer.from("firma de prueba").toString("base64")}`;
+    const sign = (payload: Record<string, unknown>) => api("/api/actions", { token: mariaToken, body: { type: "approval.accept", payload: { approvalId: request.id, signerName: "María González", ...payload } } });
+    // Sin firma, con otra huella o con algo que no es una imagen, no pasa.
+    expect((await sign({ hash: shown[0].hash })).status).toBe(409);
+    expect((await sign({ hash: "0".repeat(64), signature })).status).toBe(409);
+    expect((await sign({ hash: shown[0].hash, signature: "data:text/html;base64,PHNjcmlwdD4=" })).status).toBe(400);
+    expect((await sign({ hash: shown[0].hash, signature })).status).toBe(200);
+    expect((await sign({ hash: shown[0].hash, signature })).status).toBe(409);
+    await sync();
+
+    const after = (await api("/api/me", { token: mariaToken })).body;
+    expect(after.patient.approvals[0]).toMatchObject({ status: "aprobado" });
+    expect(after.requests[0]).toMatchObject({ type: "approval.accept", status: "aceptada", message: "Tu firma quedó registrada." });
+    expect(after.requests[0].payload.signature).toBeNull();
+    const doc = await admin.certificates.get({ id: cert.id });
+    expect(doc.appSignature).toMatchObject({ signerName: "María González", image: signature });
+    const mine = (await admin.portal.approvals({ patientId: maria })).requests[0];
+    expect(mine).toMatchObject({ status: "aprobado", signerName: "María González" });
+    // Una firma registrada no se borra ni se cambia, ni desde la aplicación ni directo en la base.
+    await expect(admin.portal.cancelApproval({ id: request.id })).rejects.toThrow(/ya respondió/);
+    await expect(clinic.database.db.execute(sql`update portal_approvals set signer_name = 'Otra persona'`)).rejects.toThrow();
+    await expect(clinic.database.db.execute(sql`delete from portal_approvals`)).rejects.toThrow();
+  });
+
+  it("si la clínica anula el documento antes de la firma, la app ya no lo ofrece y la firma tardía no vale", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    const cert = await admin.certificates.issue({ patientId: maria, kind: "consentimiento", title: "Consentimiento de anestesia", body: "Autorizo la anestesia general explicada por el equipo médico.", restFrom: null, restDays: null });
+    const request = await admin.portal.requestApproval({ certificateId: cert.id });
+    await sync();
+    const shown = (await api("/api/me", { token: mariaToken })).body.patient.approvals.find((a: any) => a.id === request.id);
+    // El paciente firma en su teléfono, pero la clínica anula el documento antes de sincronizar.
+    await api("/api/actions", { token: mariaToken, body: { type: "approval.accept", payload: { approvalId: request.id, hash: shown.hash, signerName: "María González", signature: "data:image/png;base64,AAAA" } } });
+    await admin.certificates.void({ id: cert.id, reason: "Se cambió el procedimiento" });
+    await sync();
+    const me = (await api("/api/me", { token: mariaToken })).body;
+    expect(me.requests[0]).toMatchObject({ status: "rechazada", message: "La clínica anuló este documento." });
+    expect(me.patient.approvals.some((a: any) => a.id === request.id)).toBe(false);
+    expect((await admin.certificates.get({ id: cert.id })).appSignature).toBeNull();
+  });
+
+  it("el paciente ve un cobro con su detalle y lo aprueba o no desde la app", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    await admin.billing.configure({ base: "USD", accepted: ["VES"] });
+    const consulta = (await admin.billing.saveService({ name: "Consulta de medicina interna", priceMinor: 4000 })).id!;
+    const eco = (await admin.billing.saveService({ name: "Ecografía abdominal", priceMinor: 6500 })).id!;
+    const first = await admin.billing.create({ patientId: maria, items: [{ serviceId: consulta, description: "Consulta de medicina interna", quantity: 1, unitPriceMinor: 4000 }, { serviceId: eco, description: "Ecografía abdominal", quantity: 2, unitPriceMinor: 6500 }], notes: "" });
+    const second = await admin.billing.create({ patientId: maria, items: [{ serviceId: eco, description: "Ecografía abdominal", quantity: 1, unitPriceMinor: 6500 }], notes: "" });
+    expect((await admin.portal.approvals({ patientId: maria })).charges).toHaveLength(2);
+    const a = await admin.portal.requestApproval({ chargeId: first.id });
+    const b = await admin.portal.requestApproval({ chargeId: second.id });
+    await sync();
+
+    const list = (await api("/api/me", { token: mariaToken })).body.patient.approvals;
+    const mine = list.find((x: any) => x.id === a.id);
+    expect(mine).toMatchObject({ kind: "cobro", status: "pendiente", body: "" });
+    expect(mine.charge.items).toHaveLength(2);
+    expect(mine.charge.items[1]).toMatchObject({ description: "Ecografía abdominal", quantity: 2 });
+    expect(mine.charge.total).toMatch(/170/);
+    // Aprobar un cobro no necesita firma dibujada; rechazarlo lleva el motivo.
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "approval.accept", payload: { approvalId: a.id, hash: mine.hash, signerName: "María González" } } })).status).toBe(200);
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "approval.decline", payload: { approvalId: b.id, reason: "No pedí esa ecografía" } } })).status).toBe(200);
+    await sync();
+
+    const staff = (await admin.portal.approvals({ patientId: maria })).requests;
+    expect(staff.find((r) => r.id === a.id)).toMatchObject({ status: "aprobado", signerName: "María González" });
+    expect(staff.find((r) => r.id === b.id)).toMatchObject({ status: "rechazado", declineReason: "No pedí esa ecografía" });
+    // El rechazado se puede volver a pedir; el aprobado, no.
+    expect((await admin.portal.approvals({ patientId: maria })).charges.map((c) => c.id)).toEqual([second.id]);
+    const log = (await admin.audit.list({ pageSize: 100 })).items.map((e) => e.action);
+    expect(log).toEqual(expect.arrayContaining(["portal.consent_signed", "portal.charge_approved", "portal.charge_declined", "portal.approval_requested"]));
   });
 
   it("al retirar el acceso, la cuenta y sus datos desaparecen de la nube", async () => {

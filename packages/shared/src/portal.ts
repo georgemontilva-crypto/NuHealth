@@ -56,6 +56,37 @@ export const portalLabOrder = z.object({
     .max(200),
 });
 
+/** Algo que la clínica le pide al paciente firmar o aprobar desde la app. */
+export const PORTAL_APPROVAL_KINDS = ["consentimiento", "cobro"] as const;
+export type PortalApprovalKind = (typeof PORTAL_APPROVAL_KINDS)[number];
+export const portalApproval = z.object({
+  id,
+  kind: z.enum(PORTAL_APPROVAL_KINDS),
+  /** Número del documento o del recibo. */
+  number: z.number().int(),
+  title: z.string().max(200),
+  /** Texto completo del consentimiento; vacío en los cobros. */
+  body: z.string().max(9000).default(""),
+  /** Quién lo emitió. */
+  by: z.string().max(200).default(""),
+  requestedAt: iso,
+  /** Huella de lo que se le muestra al paciente: lo que firma es exactamente esto. */
+  hash: z.string().length(64),
+  status: z.enum(["pendiente", "aprobado", "rechazado"]),
+  respondedAt: iso.nullable().default(null),
+  /** Detalle del cobro, con los importes ya escritos en la moneda de la clínica. */
+  charge: z
+    .object({
+      total: z.string().max(60),
+      paid: z.string().max(60),
+      balance: z.string().max(60),
+      items: z.array(z.object({ description: z.string().max(300), quantity: z.number().int(), total: z.string().max(60) })).max(200),
+    })
+    .nullable()
+    .default(null),
+});
+export type PortalApproval = z.infer<typeof portalApproval>;
+
 /** Todo lo que un paciente con la app activa puede ver. Se sube completo cada vez. */
 export const portalPatient = z.object({
   patientId: id,
@@ -67,6 +98,7 @@ export const portalPatient = z.object({
   checkinSecret: z.string().max(64),
   appointments: z.array(portalAppointment).max(200),
   labOrders: z.array(portalLabOrder).max(200),
+  approvals: z.array(portalApproval).max(100).default([]),
 });
 
 /** Invitación para que un paciente cree su cuenta: se le entrega un código en persona. */
@@ -80,7 +112,7 @@ export const portalInvite = z.object({
 });
 
 /* Lo que el paciente pide desde la app y la clínica ejecuta. */
-export const PORTAL_ACTION_TYPES = ["appointment.request", "appointment.confirm", "appointment.cancel"] as const;
+export const PORTAL_ACTION_TYPES = ["appointment.request", "appointment.confirm", "appointment.cancel", "approval.accept", "approval.decline"] as const;
 export type PortalActionType = (typeof PORTAL_ACTION_TYPES)[number];
 
 export const appointmentRequestPayload = z.object({
@@ -91,6 +123,22 @@ export const appointmentRequestPayload = z.object({
   reason: z.string().trim().max(200).default(""),
 });
 export const appointmentRefPayload = z.object({ appointmentId: id });
+
+/** Tamaño máximo de la firma dibujada (imagen PNG en texto). */
+export const MAX_SIGNATURE_CHARS = 200_000;
+export const approvalAcceptPayload = z.object({
+  approvalId: id,
+  /** La huella que la app mostró: si el documento cambió, la firma no vale. */
+  hash: z.string().length(64),
+  signerName: z.string().trim().min(5, "Escribe tu nombre completo").max(120),
+  signature: z
+    .string()
+    .max(MAX_SIGNATURE_CHARS, "La firma es demasiado grande")
+    .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, "La firma no es válida")
+    .nullable()
+    .default(null),
+});
+export const approvalDeclinePayload = z.object({ approvalId: id, reason: z.string().trim().max(300).default("") });
 
 export const portalAction = z.object({
   id,

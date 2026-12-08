@@ -1,11 +1,12 @@
-import { CalendarDays, FlaskConical, House, Phone, ShieldCheck, UserRound } from "lucide-react";
+import { CalendarDays, FlaskConical, House, ShieldCheck, UserRound } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, type Me, api, session } from "./api";
+import { Approvals } from "./approvals";
 import { Account, Appointments, Home, IdentityCode, Results } from "./screens";
 import { Button, Card, Field, Input, Notice, cn } from "./ui";
 
-type Tab = "inicio" | "resultados" | "citas" | "codigo" | "cuenta";
-const TABS: { id: Tab; label: string; icon: typeof House }[] = [
+type Tab = "inicio" | "resultados" | "citas" | "codigo" | "cuenta" | "firmas";
+const TABS: { id: Exclude<Tab, "firmas">; label: string; icon: typeof House }[] = [
   { id: "inicio", label: "Inicio", icon: House },
   { id: "resultados", label: "Resultados", icon: FlaskConical },
   { id: "citas", label: "Citas", icon: CalendarDays },
@@ -149,7 +150,6 @@ export default function App() {
     await api.action(token, type, payload);
     await load();
   };
-  const phone = me?.clinic.emergencyPhone || me?.clinic.phone || "";
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-md px-4 pt-[calc(18px+env(safe-area-inset-top))] pb-[calc(104px+env(safe-area-inset-bottom))]">
@@ -188,6 +188,7 @@ export default function App() {
           {tab === "inicio" ? <Home me={me} patient={me.patient} go={setTab} /> : null}
           {tab === "resultados" ? <Results orders={me.patient.labOrders} clinic={me.clinic.name} /> : null}
           {tab === "citas" ? <Appointments me={me} patient={me.patient} act={act} /> : null}
+          {tab === "firmas" ? <Approvals me={me} patient={me.patient} act={act} back={() => setTab("inicio")} /> : null}
           {tab === "codigo" ? <IdentityCode secret={me.patient.checkinSecret} /> : null}
           {tab === "cuenta" ? <Account me={me} patient={me.patient} token={token} onLogout={logout} /> : null}
         </>
@@ -195,15 +196,6 @@ export default function App() {
 
       {me?.patient ? (
         <>
-          {phone && tab === "inicio" ? (
-            <a
-              href={`tel:${phone.replace(/[^+\d]/g, "")}`}
-              className="fixed right-4 bottom-[calc(92px+env(safe-area-inset-bottom))] z-30 inline-flex h-14 items-center gap-2 rounded-full bg-invert px-5 text-[15px] font-semibold text-on-invert shadow-[0_8px_30px_rgba(0,0,0,0.25)]"
-            >
-              <Phone className="size-5" aria-hidden />
-              Emergencia
-            </a>
-          ) : null}
           <nav aria-label="Secciones" className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
             <ul className="mx-auto flex max-w-md">
               {TABS.map(({ id, label, icon: Icon }) => (

@@ -67,6 +67,7 @@ quienes la usan) pasa a estar también en un servidor en internet.
 - ¿Qué consentimiento debe dar el paciente para recibir sus resultados por la app, y cómo se guarda?
 - ¿Se pueden alojar esos datos fuera del país? ¿Qué debe decir el contrato con el proveedor del servidor?
 - ¿Un resultado puede mostrarse al paciente antes de que el médico lo revise con él? (Hoy: se publica al validarlo el laboratorio.)
+- ¿Vale como consentimiento informado una firma hecha con el dedo en la app (firma electrónica simple: cuenta del paciente, fecha, huella del texto)? ¿Para qué procedimientos se exige papel o firma certificada?
 - Menores y representados: ¿quién puede tener la cuenta?
 - Telemedicina: ¿qué se exige para atender una cita virtual (registro, consentimiento, receta)?
 - Pólizas propias de la clínica: vender una póliza suele ser actividad aseguradora regulada. Confirmar si la clínica puede ofrecerla o si debe ser un plan de servicios prepagados con otro marco.

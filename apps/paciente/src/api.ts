@@ -28,9 +28,22 @@ export interface LabOrder {
   notes: string;
   items: { name: string; result: string; unit: string; reference: string; flag: string | null }[];
 }
+export interface Approval {
+  id: string;
+  kind: "consentimiento" | "cobro";
+  number: number;
+  title: string;
+  body: string;
+  by: string;
+  requestedAt: string;
+  hash: string;
+  status: "pendiente" | "aprobado" | "rechazado";
+  respondedAt: string | null;
+  charge: null | { total: string; paid: string; balance: string; items: { description: string; quantity: number; total: string }[] };
+}
 export interface PatientRequest {
   id: string;
-  type: "appointment.request" | "appointment.confirm" | "appointment.cancel";
+  type: "appointment.request" | "appointment.confirm" | "appointment.cancel" | "approval.accept" | "approval.decline";
   payload: Record<string, unknown>;
   createdAt: string;
   status: "pendiente" | "aceptada" | "rechazada";
@@ -39,7 +52,7 @@ export interface PatientRequest {
 export interface Me {
   clinic: Clinic;
   syncedAt: string | null;
-  patient: null | { patientId: string; firstName: string; lastName: string; document: string; recordNumber: number; checkinSecret: string; appointments: Appointment[]; labOrders: LabOrder[] };
+  patient: null | { patientId: string; firstName: string; lastName: string; document: string; recordNumber: number; checkinSecret: string; appointments: Appointment[]; labOrders: LabOrder[]; approvals?: Approval[] };
   booking: { enabled: boolean; allowVirtual: boolean; doctors: { id: string; name: string; specialty: string }[]; slots: Slot[] };
   requests: PatientRequest[];
 }

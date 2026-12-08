@@ -746,3 +746,33 @@ export const portalActions = pgTable(
   },
   (t) => [index("portal_actions_pending_idx").on(t.reportedAt)],
 );
+
+/**
+ * Lo que la clínica le pide al paciente que firme o apruebe desde la app: un consentimiento
+ * informado o un cobro. Una vez respondido no se modifica.
+ */
+export const portalApprovals = pgTable(
+  "portal_approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    kind: text("kind").$type<"consentimiento" | "cobro">().notNull(),
+    certificateId: uuid("certificate_id").references(() => certificates.id),
+    chargeId: uuid("charge_id").references(() => charges.id),
+    /** Huella del texto o del detalle exacto que se le mostró al paciente. */
+    hash: text("hash").notNull(),
+    status: text("status").$type<"pendiente" | "aprobado" | "rechazado" | "cancelado">().notNull().default("pendiente"),
+    requestedBy: uuid("requested_by").references(() => users.id),
+    requestedAt: ts("requested_at").notNull().defaultNow(),
+    respondedAt: ts("responded_at"),
+    /** Nombre que el paciente escribió al firmar o aprobar. */
+    signerName: text("signer_name"),
+    /** Firma dibujada en el teléfono, como imagen PNG en texto. */
+    signature: text("signature"),
+    declineReason: text("decline_reason"),
+    cancelledBy: uuid("cancelled_by").references(() => users.id),
+  },
+  (t) => [index("portal_approvals_patient_idx").on(t.patientId, t.requestedAt), index("portal_approvals_certificate_idx").on(t.certificateId), index("portal_approvals_charge_idx").on(t.chargeId)],
+);

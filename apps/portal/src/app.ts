@@ -5,9 +5,12 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
+  PORTAL_ACTION_TYPES,
   PORTAL_PROTOCOL,
   appointmentRefPayload,
   appointmentRequestPayload,
+  approvalAcceptPayload,
+  approvalDeclinePayload,
   passwordSchema,
   portalBooking,
   portalClinic,
@@ -269,7 +272,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
         // Mientras la clínica no haya sincronizado tras crear la cuenta, todavía no hay datos.
         patient,
         booking: { ...booking, slots: booking.slots.filter((s) => new Date(s.startsAt).getTime() > soon && !taken.includes(`${s.doctorId}|${s.startsAt}`)) },
-        requests: requests.map((r) => ({ id: r.id, type: r.type, payload: r.payload, createdAt: new Date(r.created_at).toISOString(), status: r.ok === null ? "pendiente" : r.ok ? "aceptada" : "rechazada", message: r.message })),
+        requests: requests.map((r) => ({ id: r.id, type: r.type, payload: "signature" in r.payload ? { ...r.payload, signature: null } : r.payload, createdAt: new Date(r.created_at).toISOString(), status: r.ok === null ? "pendiente" : r.ok ? "aceptada" : "rechazada", message: r.message })),
       });
     }),
   );
@@ -277,9 +280,10 @@ export function createPortal(store: Store, config: PortalConfig): Express {
   /** El paciente pide algo: queda en cola hasta que la clínica sincronice y responda. */
   app.post(
     "/api/actions",
-    json,
+    // Una firma dibujada pesa más que el resto de las solicitudes.
+    express.json({ limit: "320kb" }),
     authed(async (req, res, patientId) => {
-      const input = z.object({ type: z.enum(["appointment.request", "appointment.confirm", "appointment.cancel"]), payload: z.record(z.string(), z.unknown()) }).parse(req.body);
+      const input = z.object({ type: z.enum(PORTAL_ACTION_TYPES), payload: z.record(z.string(), z.unknown()) }).parse(req.body);
       const patient = (await store.query<{ data: Patient }>("select data from patients where patient_id = $1", [patientId])).rows[0]?.data;
       if (!patient) return fail(res, 409, "Tu cuenta todavía se está enlazando con la clínica. Intenta en unos minutos.");
 
@@ -296,6 +300,18 @@ export function createPortal(store: Store, config: PortalConfig): Express {
           const clash = (await sql.query("select 1 from actions where type = 'appointment.request' and resolved_at is null and payload->>'doctorId' = $1 and payload->>'startsAt' = $2", [request.doctorId, request.startsAt])).rows[0];
           if (clash) return { error: "Alguien acaba de pedir ese horario. Elige otro." };
           payload = request;
+        } else if (input.type === "approval.accept" || input.type === "approval.decline") {
+          const answer = input.type === "approval.accept" ? approvalAcceptPayload.parse(input.payload) : approvalDeclinePayload.parse(input.payload);
+          const approval = (patient.approvals ?? []).find((a) => a.id === answer.approvalId);
+          if (!approval) return { error: "La solicitud no existe." };
+          if (approval.status !== "pendiente") return { error: "Ya respondiste esta solicitud." };
+          if ("hash" in answer) {
+            if (answer.hash !== approval.hash) return { error: "El documento cambió. Ábrelo de nuevo y revísalo." };
+            if (approval.kind === "consentimiento" && !answer.signature) return { error: "Falta tu firma." };
+          }
+          const repeated = (await sql.query("select 1 from actions where patient_id = $1 and resolved_at is null and payload->>'approvalId' = $2", [patientId, answer.approvalId])).rows[0];
+          if (repeated) return { error: "Tu respuesta ya está en camino a la clínica." };
+          payload = answer;
         } else {
           const ref = appointmentRefPayload.parse(input.payload);
           if (!patient.appointments.some((a) => a.id === ref.appointmentId)) return { error: "La cita no existe." };

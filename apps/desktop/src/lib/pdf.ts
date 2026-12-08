@@ -338,7 +338,20 @@ export function certificatePdf(c: Certificate, clinic: Clinic | undefined): Blob
   s.font(9.5);
   if (c.kind === "consentimiento") {
     const patientName = fullName(c.patient);
-    signature(MARGIN + 40, [patientName, formatDoc(c.patient.docType, c.patient.docNumber), c.patient.guardianName ? `o su representante: ${c.patient.guardianName}` : "Paciente o representante"]);
+    const app = c.appSignature;
+    if (app) {
+      // Firmado desde la app del paciente: la firma dibujada va sobre la línea, con cuándo y la huella del texto.
+      if (app.image) {
+        try {
+          s.doc.addImage(app.image, "PNG", MARGIN + 12, s.y - 21, 56, 20);
+        } catch {
+          // Una imagen ilegible no impide emitir el documento: queda la constancia escrita.
+        }
+      }
+      signature(MARGIN + 40, [app.signerName || patientName, formatDoc(c.patient.docType, c.patient.docNumber), `Firmado en la app el ${longDate(app.signedAt)}`, `Huella ${app.hash.slice(0, 16)}`]);
+    } else {
+      signature(MARGIN + 40, [patientName, formatDoc(c.patient.docType, c.patient.docNumber), c.patient.guardianName ? `o su representante: ${c.patient.guardianName}` : "Paciente o representante"]);
+    }
     signature(RIGHT - 40, [...doctorLines, "Firma y sello"]);
   } else {
     signature(PAGE_W / 2, [...doctorLines, "Firma y sello"]);

@@ -82,21 +82,34 @@ npm run dev
 
 En Ajustes → App del paciente usa `http://localhost:4500` y la misma clave.
 
-## Qué incluye esta primera etapa y qué falta
+### 5. Pedir una firma o una aprobación
+
+En la ficha del paciente, dentro de **App del paciente → Firmas y aprobaciones → Pedir**:
+
+- **Consentimiento informado.** Se emite primero en «Constancias y reposos». El paciente lo lee
+  completo en su teléfono, marca que lo leyó, escribe su nombre y firma con el dedo. La firma queda
+  en el PDF del documento, con la fecha y la huella del texto firmado.
+- **Cobro.** Se crea primero en Caja. El paciente ve cada concepto y el total, y aprueba o no. En la
+  app no se paga: el pago sigue haciéndose en la clínica.
+
+Una respuesta registrada no se puede borrar ni cambiar. Si la clínica anula el documento o el cobro
+antes de la respuesta, la solicitud desaparece de la app y una firma tardía no vale. Mientras el
+paciente no responda, la solicitud se puede retirar.
+
+## Qué incluye y qué falta
 
 Incluye: cuenta del paciente, resultados validados, citas (pedir, confirmar, cancelar; presencial o
-virtual), código de identidad, botón de llamada de emergencia.
+virtual), código de identidad, botón de llamada de emergencia, firma de consentimientos y
+aprobación de cobros.
 
 Pendiente, en este orden:
 
-1. Firmar consentimientos desde la app.
-2. Ver y aprobar cobros o presupuestos.
-3. Videollamada para las citas virtuales (hoy la cita queda marcada como virtual y la clínica
+1. Videollamada para las citas virtuales (hoy la cita queda marcada como virtual y la clínica
    contacta al paciente).
-4. Solicitud de ambulancia con ubicación. El botón actual **llama por teléfono**, que es lo que debe
+2. Solicitud de ambulancia con ubicación. El botón actual **llama por teléfono**, que es lo que debe
    seguir funcionando siempre: una solicitud por internet no puede ser la única vía en una emergencia.
-5. Pólizas de la clínica (opcional): contratarlas y agendar por póliza.
-6. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
+3. Pólizas de la clínica (opcional): contratarlas y agendar por póliza.
+4. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
 
 ## Antes de usarla con pacientes reales
 
@@ -108,3 +121,7 @@ Pendiente, en este orden:
 - El código de activación se entrega solo en persona y con el documento a la vista. Quien lo tenga
   junto con el número de documento puede crear la cuenta.
 - La cuenta del paciente se protege solo con contraseña; todavía no tiene segundo factor.
+- La firma en la app es una firma electrónica simple: demuestra que se firmó desde la cuenta del
+  paciente, cuándo y sobre qué texto exacto. Si eso basta para un consentimiento informado depende
+  de la ley del país; hasta confirmarlo, conviene seguir firmando en papel los procedimientos de
+  mayor riesgo.

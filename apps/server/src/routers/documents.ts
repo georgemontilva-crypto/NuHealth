@@ -16,7 +16,7 @@ import {
 } from "@nuhealth/shared";
 import { createHash } from "node:crypto";
 import type { Db } from "../db/client";
-import { certificates, patientDocuments, patients, users } from "../db/schema";
+import { certificates, patientDocuments, patients, portalApprovals, users } from "../db/schema";
 import { audit } from "../lib/audit";
 import type { SessionUser } from "../lib/sessions";
 import { requireLicense, router, withPermission } from "../trpc";
@@ -203,7 +203,13 @@ export const certificatesRouter = router({
         entityId: input.id,
         detail: { number: row.certificate.number, recordNumber: row.patient.recordNumber },
       });
-      return { ...row.certificate, patient: row.patient, doctor: row.doctor, voidedByName: row.voidedByName };
+      // Si el paciente lo firmó desde la app, el documento lleva su firma.
+      const [signed] = await tx
+        .select({ signerName: portalApprovals.signerName, signature: portalApprovals.signature, signedAt: portalApprovals.respondedAt, hash: portalApprovals.hash })
+        .from(portalApprovals)
+        .where(and(eq(portalApprovals.certificateId, input.id), eq(portalApprovals.status, "aprobado")))
+        .limit(1);
+      return { ...row.certificate, patient: row.patient, doctor: row.doctor, voidedByName: row.voidedByName, appSignature: signed?.signedAt ? { signerName: signed.signerName ?? "", image: signed.signature, signedAt: signed.signedAt, hash: signed.hash } : null };
     }),
   ),
 

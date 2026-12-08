@@ -7,17 +7,22 @@ import {
   PORTAL_PROTOCOL,
   appointmentRefPayload,
   appointmentRequestPayload,
+  approvalAcceptPayload,
+  approvalDeclinePayload,
+  formatMoney,
   normalizeDocument,
   portalSyncResponse,
   type PortalAction,
+  type PortalApproval,
   type PortalSettingsInput,
   type PortalSyncRequest,
 } from "@nuhealth/shared";
 import type { Database, Db, Executor } from "../db/client";
-import { appointments, clinic, labOrderItems, labOrders, patients, portalAccess, portalActions, users } from "../db/schema";
+import { appointments, certificates, chargeItems, charges, clinic, labOrderItems, labOrders, patients, portalAccess, portalActions, portalApprovals, users } from "../db/schema";
 import { assertSlotFree } from "../routers/agenda";
 import { audit } from "./audit";
 import { readSecretFile, writeSecretFile } from "./secrets";
+import { sha256 } from "./security";
 import { getSetting, setSetting } from "./settings";
 
 /**
@@ -93,6 +98,60 @@ export async function freeSlots(db: Db, booking: PortalSettings["booking"], now 
 
 /* ───────────── Lo que se sube ───────────── */
 
+/* ───────────── Firmas y aprobaciones ───────────── */
+
+/** Huella de un consentimiento: lo que el paciente firma es exactamente este texto. */
+export const consentHash = (c: { number: number; title: string; body: string }) => sha256(`consentimiento\n${c.number}\n${c.title}\n${c.body}`);
+
+/** Huella de un cobro: número, moneda, total y cada renglón. */
+export const chargeHash = (c: { number: number; currency: string; totalMinor: number }, items: { description: string; quantity: number; totalMinor: number }[]) =>
+  sha256(JSON.stringify(["cobro", c.number, c.currency, c.totalMinor, items.map((i) => [i.description, i.quantity, i.totalMinor])]));
+
+/** Lo que el paciente ve de cada solicitud. Devuelve null si el documento o el cobro ya no valen. */
+export async function describeApprovals(exec: Executor, rows: (typeof portalApprovals.$inferSelect)[]): Promise<Map<string, PortalApproval>> {
+  const out = new Map<string, PortalApproval>();
+  const certIds = rows.flatMap((r) => (r.certificateId ? [r.certificateId] : []));
+  const chargeIds = rows.flatMap((r) => (r.chargeId ? [r.chargeId] : []));
+  const certs = certIds.length
+    ? await exec
+        .select({ id: certificates.id, number: certificates.number, title: certificates.title, body: certificates.body, voidedAt: certificates.voidedAt, by: users.fullName })
+        .from(certificates)
+        .innerJoin(users, eq(users.id, certificates.doctorId))
+        .where(inArray(certificates.id, certIds))
+    : [];
+  const bills = chargeIds.length ? await exec.select().from(charges).where(inArray(charges.id, chargeIds)) : [];
+  const lines = chargeIds.length ? await exec.select().from(chargeItems).where(inArray(chargeItems.chargeId, chargeIds)).orderBy(asc(chargeItems.position)) : [];
+  for (const row of rows) {
+    if (row.status === "cancelado") continue;
+    const base = { id: row.id, requestedAt: row.requestedAt.toISOString(), status: row.status, respondedAt: row.respondedAt?.toISOString() ?? null };
+    if (row.kind === "consentimiento") {
+      const cert = certs.find((c) => c.id === row.certificateId);
+      if (!cert || (cert.voidedAt && row.status === "pendiente")) continue;
+      out.set(row.id, { ...base, kind: "consentimiento", number: cert.number, title: cert.title, body: cert.body, by: cert.by, hash: consentHash(cert), charge: null });
+    } else {
+      const bill = bills.find((c) => c.id === row.chargeId);
+      if (!bill || (bill.status === "anulado" && row.status === "pendiente")) continue;
+      const items = lines.filter((l) => l.chargeId === bill.id);
+      out.set(row.id, {
+        ...base,
+        kind: "cobro",
+        number: bill.number,
+        title: `Cobro N.º ${String(bill.number).padStart(6, "0")}`,
+        body: "",
+        by: "",
+        hash: chargeHash(bill, items),
+        charge: {
+          total: formatMoney(bill.totalMinor, bill.currency),
+          paid: formatMoney(bill.paidMinor, bill.currency),
+          balance: formatMoney(Math.max(0, bill.totalMinor - bill.paidMinor), bill.currency),
+          items: items.map((i) => ({ description: i.description, quantity: i.quantity, total: formatMoney(i.totalMinor, bill.currency) })),
+        },
+      });
+    }
+  }
+  return out;
+}
+
 export async function buildSyncRequest(db: Db, settings: PortalSettings, now = new Date()): Promise<PortalSyncRequest> {
   const [c] = await db.select().from(clinic).limit(1);
   const access = await db
@@ -134,6 +193,15 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
         .where(inArray(labOrderItems.orderId, orders.map((o) => o.id)))
         .orderBy(asc(labOrderItems.position))
     : [];
+  // Lo pendiente de firmar o aprobar, y lo respondido en los últimos seis meses.
+  const asked = ids.length
+    ? await db
+        .select()
+        .from(portalApprovals)
+        .where(and(inArray(portalApprovals.patientId, ids), gte(portalApprovals.requestedAt, new Date(now.getTime() - 180 * 86_400_000))))
+        .orderBy(desc(portalApprovals.requestedAt))
+    : [];
+  const approvals = await describeApprovals(db, asked);
   const pending = await db.select().from(portalActions).where(isNull(portalActions.reportedAt));
   const booking = await freeSlots(db, settings.booking, now);
 
@@ -165,6 +233,10 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
           notes: o.labNotes,
           items: items.filter((i) => i.orderId === o.id).map((i) => ({ name: i.name, result: i.result, unit: i.unit, reference: i.reference, flag: i.flag })),
         })),
+      approvals: asked
+        .filter((r) => r.patientId === p.id)
+        .flatMap((r) => approvals.get(r.id) ?? [])
+        .slice(0, 40),
     })),
     revoked: access.filter((row) => row.access.status === "revocado" || !row.patient.active).map((row) => row.patient.id),
     results: pending.map((a) => ({ actionId: a.id, ok: a.ok, message: a.message })),
@@ -215,6 +287,36 @@ async function execute(tx: Executor, action: PortalAction, settings: PortalSetti
       .returning({ id: appointments.id });
     await audit(tx, { username: APP_USER, action: "portal.appointment_requested", entity: "appointment", entityId: created!.id, detail: { recordNumber, startsAt: startsAt.toISOString(), modality: request.modality } });
     return "Tu cita quedó agendada.";
+  }
+
+  if (action.type === "approval.accept" || action.type === "approval.decline") {
+    const accept = action.type === "approval.accept";
+    const payload = accept ? approvalAcceptPayload.parse(action.payload) : { ...approvalDeclinePayload.parse(action.payload), hash: null, signerName: null, signature: null };
+    const [request] = await tx.select().from(portalApprovals).where(and(eq(portalApprovals.id, payload.approvalId), eq(portalApprovals.patientId, action.patientId))).limit(1);
+    if (!request) fail("La solicitud no existe.");
+    const r = request!;
+    if (r.status === "cancelado") fail("La clínica retiró esta solicitud.");
+    if (r.status !== "pendiente") fail("Esta solicitud ya fue respondida.");
+    const shown = (await describeApprovals(tx, [r])).get(r.id);
+    if (!shown) fail(r.kind === "consentimiento" ? "La clínica anuló este documento." : "La clínica anuló este cobro.");
+    const consent = r.kind === "consentimiento";
+    if (accept) {
+      // Lo firmado tiene que ser exactamente lo que la clínica tiene guardado.
+      if (payload.hash !== shown!.hash || payload.hash !== r.hash) fail("El documento cambió desde que lo abriste. Ábrelo de nuevo y revísalo.");
+      if (consent && !payload.signature) fail("Falta tu firma.");
+    }
+    await tx
+      .update(portalApprovals)
+      .set(accept ? { status: "aprobado", respondedAt: now, signerName: payload.signerName, signature: payload.signature } : { status: "rechazado", respondedAt: now, declineReason: "reason" in payload ? payload.reason : "" })
+      .where(eq(portalApprovals.id, r.id));
+    await audit(tx, {
+      username: APP_USER,
+      action: consent ? (accept ? "portal.consent_signed" : "portal.consent_declined") : accept ? "portal.charge_approved" : "portal.charge_declined",
+      entity: consent ? "certificate" : "charge",
+      entityId: (consent ? r.certificateId : r.chargeId) ?? r.id,
+      detail: { recordNumber, number: shown!.number, ...(accept ? { signerName: payload.signerName, hash: r.hash } : {}) },
+    });
+    return consent ? (accept ? "Tu firma quedó registrada." : "Quedó registrado que no aceptas. La clínica te contactará.") : accept ? "Cobro aprobado." : "Quedó registrado que no apruebas el cobro. La clínica te contactará.";
   }
 
   const { appointmentId } = appointmentRefPayload.parse(action.payload);
