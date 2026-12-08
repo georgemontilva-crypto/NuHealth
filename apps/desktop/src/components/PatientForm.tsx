@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { DOC_TYPES, DOC_TYPE_LABELS, SEXES, SEX_LABELS, patientInput, type PatientInput, type Sex } from "@nuhealth/shared";
+import { useCan } from "../lib/session";
 import DatePicker, { todayIso } from "./DatePicker";
 import Select from "./Select";
 import { Button, Field, Input, Notice, Textarea, autoFocusOnDesktop, focusFirstError } from "./ui";
@@ -35,6 +36,8 @@ interface Props {
 
 /** Formulario de la ficha del paciente. Se usa para registrar y para editar. */
 export default function PatientForm({ initial, submitLabel, saving, serverError, onSubmit, onCancel }: Props) {
+  // Los antecedentes los ve y los escribe quien tiene acceso a la historia clínica.
+  const clinical = useCan()("records.view");
   const [form, setForm] = useState<PatientDraft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [attempt, setAttempt] = useState(0);
@@ -136,9 +139,11 @@ export default function PatientForm({ initial, submitLabel, saving, serverError,
         <Field label="Alergias" error={errors.allergies}>
           <Textarea value={form.allergies} onChange={set("allergies")} rows={2} placeholder="Medicamentos, alimentos u otras alergias conocidas" />
         </Field>
-        <Field label="Antecedentes" error={errors.background}>
-          <Textarea value={form.background} onChange={set("background")} rows={3} placeholder="Enfermedades crónicas, cirugías, tratamientos habituales" />
-        </Field>
+        {clinical ? (
+          <Field label="Antecedentes" error={errors.background}>
+            <Textarea value={form.background} onChange={set("background")} rows={3} placeholder="Enfermedades crónicas, cirugías, tratamientos habituales" />
+          </Field>
+        ) : null}
       </fieldset>
 
       {Object.keys(errors).length > 0 ? <Notice>Revisa los campos marcados antes de guardar.</Notice> : null}

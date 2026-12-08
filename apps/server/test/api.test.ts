@@ -73,16 +73,17 @@ describe("sesiones", () => {
     expect(await resolveSession(database.db, config, "token-falso")).toBeNull();
   });
 
-  it("bloquea la cuenta tras cinco intentos fallidos", async () => {
+  it("tras cinco intentos fallidos se bloquea ese equipo, no la cuenta", async () => {
     const admin = await callerFor(adminToken);
     await admin.users.create({ fullName: "Luis Caja", username: "luis", role: "caja", password: "ClaveSegura2026" });
     const api = await callerFor();
     for (let i = 0; i < 5; i++) {
       await expect(api.auth.login({ username: "luis", password: "incorrecta" })).rejects.toThrow(/incorrectos/);
     }
-    await expect(api.auth.login({ username: "luis", password: "ClaveSegura2026" })).rejects.toThrow(/bloqueada/);
+    await expect(api.auth.login({ username: "luis", password: "ClaveSegura2026" })).rejects.toThrow(/Demasiados intentos fallidos desde este equipo/);
+    // La cuenta no quedó bloqueada: lo que se frena es el equipo que estuvo fallando.
     const listed = (await admin.users.list()).find((u) => u.username === "luis");
-    expect(listed?.locked).toBe(true);
+    expect(listed?.locked).toBe(false);
   });
 
   it("cerrar sesión invalida el token", async () => {

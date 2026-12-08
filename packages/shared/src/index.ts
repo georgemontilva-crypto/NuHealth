@@ -139,7 +139,12 @@ export type SetupInput = z.infer<typeof setupInput>;
 export const loginInput = z.object({
   username: z.string().trim().toLowerCase().min(1, "Escribe tu usuario").max(64),
   password: z.string().min(1, "Escribe tu contraseña").max(128),
+  /** Código de 6 dígitos de la app de autenticación, o un código de recuperación. Solo si la cuenta tiene segundo factor. */
+  code: z.string().trim().max(20).optional(),
 });
+
+/** Código del segundo factor para confirmar una acción delicada. */
+export const secondFactorCode = z.string().trim().max(20).optional();
 
 export const changePasswordInput = z.object({
   current: z.string().min(1, "Escribe tu contraseña actual").max(128),
@@ -534,6 +539,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "auth.locked": "Cuenta bloqueada por intentos fallidos",
   "auth.logout": "Cierre de sesión",
   "auth.password_changed": "Cambio de contraseña",
+  "auth.device_blocked": "Equipo bloqueado por intentos fallidos",
+  "auth.2fa_failed": "Código de segundo factor incorrecto",
+  "auth.2fa_enabled": "Segundo factor activado",
+  "auth.2fa_disabled": "Segundo factor desactivado",
+  "auth.2fa_recovery_used": "Inicio de sesión con código de recuperación",
+  "user.2fa_reset": "Segundo factor de un usuario restablecido",
   "user.created": "Usuario creado",
   "user.updated": "Usuario modificado",
   "user.password_reset": "Contraseña restablecida",
@@ -598,4 +609,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.18.1";
+export const APP_VERSION = "0.19.0";

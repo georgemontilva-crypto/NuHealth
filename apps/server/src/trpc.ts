@@ -24,6 +24,8 @@ export interface ConnectionInfo {
   secure: boolean;
   /** La petición viene de la misma computadora del servidor. */
   local: boolean;
+  /** Dirección de red del equipo que hace la petición. */
+  ip: string;
   tls: { httpsPort: number; fingerprint: string; hosts: string[]; expiresAt: Date } | null;
 }
 

@@ -1,9 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { backupConfigInput } from "@nuhealth/shared";
+import { backupConfigInput, secondFactorCode } from "@nuhealth/shared";
 import { users } from "../db/schema";
 import { openDatabase } from "../db/client";
+import { confirmWithSecondFactor } from "../lib/secondFactor";
 import { audit } from "../lib/audit";
 import {
   BackupError,
@@ -67,11 +68,12 @@ export const backupsRouter = router({
   }),
 
   /** Vuelve a mostrar la clave de recuperación. Pide la contraseña y queda en la auditoría. */
-  revealKey: manage.input(z.object({ password: z.string().min(1).max(128) })).mutation(async ({ ctx, input }) => {
+  revealKey: manage.input(z.object({ password: z.string().min(1).max(128), code: secondFactorCode })).mutation(async ({ ctx, input }) => {
     const [user] = await ctx.db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, ctx.user.id)).limit(1);
     if (!user || !(await verifyPassword(user.hash, input.password))) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "La contraseña no es correcta." });
     }
+    await ctx.db.transaction((tx) => confirmWithSecondFactor(tx, ctx.user.id, input.code));
     const key = readBackupKey(ctx.config.dataDir);
     if (!key) throw new TRPCError({ code: "BAD_REQUEST", message: "Los respaldos todavía no están activados." });
     await ctx.db.transaction((tx) => audit(tx, { user: ctx.user, action: "backup.key_revealed" }));

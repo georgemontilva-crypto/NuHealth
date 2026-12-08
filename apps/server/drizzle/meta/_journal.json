@@ -78,6 +78,13 @@
       "when": 1796713850579,
       "tag": "0010_medicacion",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796715332367,
+      "tag": "0011_segundo_factor",
+      "breakpoints": true
     }
   ]
 }

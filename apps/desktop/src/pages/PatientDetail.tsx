@@ -136,18 +136,18 @@ export default function PatientDetail() {
         </Card>
 
         <div className="grid gap-4 lg:col-span-7">
-          <Card className={p.allergies ? "border-2 border-ink" : undefined}>
-            <CardTitle action={p.allergies ? <TriangleAlert className="size-5" aria-hidden /> : undefined}>Alergias</CardTitle>
-            <p className={p.allergies ? "whitespace-pre-wrap text-[15px] font-medium leading-relaxed" : "text-[15px] text-ink-3"}>
-              {p.allergies ?? "Sin alergias registradas"}
-            </p>
-          </Card>
-          <Card>
-            <CardTitle>Antecedentes</CardTitle>
-            <p className={p.background ? "whitespace-pre-wrap text-[15px] leading-relaxed" : "text-[15px] text-ink-3"}>
-              {p.background ?? "Sin antecedentes registrados"}
-            </p>
-          </Card>
+          {p.hidden.allergies ? null : (
+            <Card className={p.allergies ? "border-2 border-ink" : undefined}>
+              <CardTitle action={p.allergies ? <TriangleAlert className="size-5" aria-hidden /> : undefined}>Alergias</CardTitle>
+              <p className={p.allergies ? "whitespace-pre-wrap text-[15px] font-medium leading-relaxed" : "text-[15px] text-ink-3"}>{p.allergies ?? "Sin alergias registradas"}</p>
+            </Card>
+          )}
+          {p.hidden.background ? null : (
+            <Card>
+              <CardTitle>Antecedentes</CardTitle>
+              <p className={p.background ? "whitespace-pre-wrap text-[15px] leading-relaxed" : "text-[15px] text-ink-3"}>{p.background ?? "Sin antecedentes registrados"}</p>
+            </Card>
+          )}
           <HistoryCard patientId={p.id} />
           <PatientAdmissions patientId={p.id} />
           <PatientLab patient={{ id: p.id, name: fullName(p) }} />

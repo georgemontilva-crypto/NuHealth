@@ -5,6 +5,7 @@ import { backupConfigInput } from "@nuhealth/shared";
 import { downloadBackup, errorMessage, queryClient, useTRPC } from "../lib/api";
 import { copyText, formatBytes, formatDateTime, timeAgo } from "../lib/format";
 import PasswordInput from "./PasswordInput";
+import { ConfirmCode } from "./SecondFactor";
 import Select from "./Select";
 import { Badge, Button, Card, CardTitle, Field, IconButton, Input, Modal, Notice, Spinner, Switch } from "./ui";
 
@@ -54,10 +55,11 @@ function RecoveryKeyModal({ recoveryKey, first, onClose }: { recoveryKey: string
 function RevealKeyModal({ onClose, onKey }: { onClose: () => void; onKey: (key: string) => void }) {
   const trpc = useTRPC();
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
   const reveal = useMutation(trpc.backups.revealKey.mutationOptions({ onSuccess: ({ recoveryKey }) => onKey(recoveryKey) }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    reveal.mutate({ password });
+    reveal.mutate({ password, ...(code.trim() ? { code } : {}) });
   };
   return (
     <Modal title="Ver la clave de recuperación" subtitle="Escribe tu contraseña para confirmar que eres tú." onClose={onClose} size="sm">
@@ -65,6 +67,7 @@ function RevealKeyModal({ onClose, onKey }: { onClose: () => void; onKey: (key: 
         <Field label="Tu contraseña">
           <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="current-password" required />
         </Field>
+        <ConfirmCode value={code} onChange={setCode} />
         {reveal.isError ? <Notice>{errorMessage(reveal.error)}</Notice> : null}
         <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onClose}>

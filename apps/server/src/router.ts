@@ -15,12 +15,14 @@ import { licenseRouter } from "./routers/license";
 import { patientsRouter } from "./routers/patients";
 import { reportsRouter } from "./routers/reports";
 import { systemRouter } from "./routers/system";
+import { twoFactorRouter } from "./routers/twoFactor";
 import { usersRouter } from "./routers/users";
 import { createCallerFactory, router } from "./trpc";
 
 export const appRouter = router({
   system: systemRouter,
   auth: authRouter,
+  twoFactor: twoFactorRouter,
   clinic: clinicRouter,
   users: usersRouter,
   patients: patientsRouter,

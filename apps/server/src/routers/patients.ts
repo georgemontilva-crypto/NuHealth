@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, eq, ilike, ne, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { patientInput, type PatientInput } from "@nuhealth/shared";
+import { can, patientInput, type PatientInput, type Role } from "@nuhealth/shared";
 import type { Executor } from "../db/client";
 import { patients } from "../db/schema";
 import { audit } from "../lib/audit";
@@ -11,6 +11,15 @@ const view = withPermission("patients.view");
 const edit = withPermission("patients.edit").use(requireLicense);
 
 const orNull = (value: string) => (value.length > 0 ? value : null);
+
+/**
+ * Qué parte clínica de la ficha ve cada rol:
+ *   - antecedentes: solo quien ve la historia clínica (médico, enfermería, administración);
+ *   - alergias: además, quien registra pacientes y quien despacha o procesa muestras, porque las necesita para no hacer daño.
+ * Caja y auditoría no reciben ninguna de las dos.
+ */
+export const seesBackground = (role: Role) => can(role, "records.view");
+export const seesAllergies = (role: Role) => can(role, "records.view") || can(role, "patients.edit") || can(role, "pharmacy.dispense") || can(role, "lab.result");
 
 /** Quita puntos y espacios de un documento: "12.345.678" → "12345678". */
 const normalizeDoc = (value: string) => value.replace(/[.\s]/g, "").toUpperCase();
@@ -112,12 +121,21 @@ export const patientsRouter = router({
         entityId: patient.id,
         detail: { recordNumber: patient.recordNumber },
       });
-      return patient;
+      const background = seesBackground(ctx.user.role);
+      const allergies = seesAllergies(ctx.user.role);
+      return {
+        ...patient,
+        allergies: allergies ? patient.allergies : null,
+        background: background ? patient.background : null,
+        /** Lo que este rol no recibe: la interfaz no debe mostrarlo como "sin registrar". */
+        hidden: { allergies: !allergies, background: !background },
+      };
     });
   }),
 
   create: edit.input(patientInput).mutation(async ({ ctx, input }) => {
-    const row = toRow(input);
+    // Los antecedentes los escribe quien ve la historia: de otro rol no se aceptan.
+    const row = { ...toRow(input), ...(seesBackground(ctx.user.role) ? {} : { background: null }) };
     return ctx.db.transaction(async (tx) => {
       await assertUniqueDocument(tx, row);
       const [created] = await tx
@@ -137,10 +155,12 @@ export const patientsRouter = router({
   }),
 
   update: edit.input(z.object({ id: z.uuid(), data: patientInput })).mutation(async ({ ctx, input }) => {
-    const row = toRow(input.data);
+    const sent = toRow(input.data);
     return ctx.db.transaction(async (tx) => {
       const [current] = await tx.select().from(patients).where(eq(patients.id, input.id)).limit(1);
       if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "El paciente no existe." });
+      // Quien no ve los antecedentes tampoco los pisa al guardar la ficha: se conservan los que había.
+      const row = seesBackground(ctx.user.role) ? sent : { ...sent, background: current.background };
       await assertUniqueDocument(tx, row, input.id);
       await tx
         .update(patients)

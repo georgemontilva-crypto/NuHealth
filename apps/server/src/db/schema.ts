@@ -70,6 +70,13 @@ export const users = pgTable("users", {
   professionalId: text("professional_id"),
   failedAttempts: integer("failed_attempts").notNull().default(0),
   lockedUntil: ts("locked_until"),
+  /** Segundo factor: secreto compartido con la app del teléfono. Con `totpEnabledAt` vacío todavía no está confirmado. */
+  totpSecret: text("totp_secret"),
+  totpEnabledAt: ts("totp_enabled_at"),
+  /** Último paso de tiempo aceptado: un código no vale dos veces. */
+  totpLastStep: bigint("totp_last_step", { mode: "number" }),
+  /** Hashes de los códigos de recuperación que quedan sin usar. */
+  recoveryCodes: jsonb("recovery_codes").$type<string[]>(),
   lastLoginAt: ts("last_login_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });

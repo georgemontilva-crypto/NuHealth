@@ -195,6 +195,15 @@ export default function Shell() {
             </div>
           ) : null}
 
+          {can("users.manage") && !me.secondFactor ? (
+            <div role="status" className="mb-6 flex flex-col gap-3 rounded-card border-2 border-ink bg-surface px-5 py-4 text-[15px] font-medium sm:flex-row sm:items-center">
+              <p className="flex-1">Tu cuenta administra todo el sistema y solo la protege una contraseña. Activa el segundo factor.</p>
+              <NavLink to="/ajustes" className="inline-flex h-9 shrink-0 items-center justify-center rounded-full bg-invert px-4 text-[13px] font-medium text-on-invert">
+                Activar
+              </NavLink>
+            </div>
+          ) : null}
+
           {backupNotice ? (
             <div role="status" className="mb-6 flex flex-col gap-3 rounded-card border-2 border-ink bg-surface px-5 py-4 text-[15px] font-medium sm:flex-row sm:items-center">
               <p className="flex-1">{backupNotice}</p>

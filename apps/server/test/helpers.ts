@@ -18,7 +18,8 @@ export interface TestEnv {
   config: Config;
   serverId: string;
   dataDir: string;
-  callerFor: (token?: string) => Promise<ReturnType<typeof createCaller>>;
+  /** `from`: equipo desde el que se llama (dirección de red, y si es la propia computadora del servidor). */
+  callerFor: (token?: string, from?: { ip: string; local?: boolean }) => Promise<ReturnType<typeof createCaller>>;
   close: () => Promise<void>;
 }
 
@@ -56,7 +57,7 @@ export async function makeEnv(overrides: Partial<Config> = {}, migrationsFolder?
     config,
     serverId: SERVER_ID,
     dataDir,
-    async callerFor(token) {
+    async callerFor(token, from) {
       const session = token ? await resolveSession(database.db, config, token) : null;
       return createCaller({
         database,
@@ -66,6 +67,7 @@ export async function makeEnv(overrides: Partial<Config> = {}, migrationsFolder?
         serverId: SERVER_ID,
         user: session?.user ?? null,
         sessionId: session?.sessionId ?? null,
+        ...(from ? { connection: { secure: true, local: from.local ?? false, ip: from.ip, tls: null } } : {}),
       });
     },
     async close() {

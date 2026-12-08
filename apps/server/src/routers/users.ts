@@ -1,9 +1,11 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, eq, ne } from "drizzle-orm";
-import { userCreateInput, userResetPasswordInput, userUpdateInput } from "@nuhealth/shared";
+import { and, asc, count, eq, ne, sql } from "drizzle-orm";
+import { z } from "zod";
+import { secondFactorCode, userCreateInput, userResetPasswordInput, userUpdateInput } from "@nuhealth/shared";
 import type { Executor } from "../db/client";
 import { sessions, users } from "../db/schema";
 import { audit } from "../lib/audit";
+import { confirmWithSecondFactor } from "../lib/secondFactor";
 import { hashPassword } from "../lib/security";
 import { requireLicense, router, withPermission } from "../trpc";
 
@@ -26,6 +28,7 @@ export const usersRouter = router({
         fullName: users.fullName,
         role: users.role,
         active: users.active,
+        secondFactor: sql<boolean>`${users.totpEnabledAt} is not null and ${users.totpSecret} is not null`,
         attends: users.attends,
         specialty: users.specialty,
         professionalId: users.professionalId,
@@ -109,9 +112,10 @@ export const usersRouter = router({
     });
   }),
 
-  resetPassword: manage.input(userResetPasswordInput).mutation(async ({ ctx, input }) => {
+  resetPassword: manage.input(userResetPasswordInput.extend({ code: secondFactorCode })).mutation(async ({ ctx, input }) => {
     const passwordHash = await hashPassword(input.password);
     return ctx.db.transaction(async (tx) => {
+      await confirmWithSecondFactor(tx, ctx.user.id, input.code);
       const [current] = await tx
         .select({ id: users.id, username: users.username })
         .from(users)
@@ -133,4 +137,21 @@ export const usersRouter = router({
       return { ok: true };
     });
   }),
+
+  /**
+   * Quita el segundo factor de un usuario que perdió su teléfono, para que lo active de nuevo.
+   * Lo hace administración, confirmando con su propio código. Cierra las sesiones de esa persona.
+   */
+  resetSecondFactor: manage.input(z.object({ id: z.uuid(), code: secondFactorCode })).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      if (input.id === ctx.user.id) throw new TRPCError({ code: "BAD_REQUEST", message: "El tuyo se desactiva desde Ajustes, con tu contraseña y un código." });
+      await confirmWithSecondFactor(tx, ctx.user.id, input.code);
+      const [target] = await tx.select({ id: users.id, username: users.username }).from(users).where(eq(users.id, input.id)).limit(1);
+      if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "El usuario no existe." });
+      await tx.update(users).set({ totpSecret: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: null }).where(eq(users.id, input.id));
+      await tx.delete(sessions).where(eq(sessions.userId, input.id));
+      await audit(tx, { user: ctx.user, action: "user.2fa_reset", entity: "user", entityId: input.id, detail: { username: target.username } });
+      return { ok: true };
+    }),
+  ),
 });

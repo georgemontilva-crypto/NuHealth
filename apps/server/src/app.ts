@@ -193,6 +193,7 @@ export function createApp(database: Database, config: Config, serverId: string, 
           connection: {
             secure: req.secure || req.headers["x-forwarded-proto"] === "https",
             local: isLoopback(req.socket.remoteAddress) && !req.headers["x-forwarded-for"],
+            ip: (config.trustProxy && String(req.headers["x-forwarded-for"] ?? "").split(",")[0]?.trim()) || req.socket.remoteAddress || "desconocido",
             tls: tls ? { httpsPort: config.httpsPort, fingerprint: tls.fingerprint, hosts: tls.hosts, expiresAt: tls.expiresAt } : null,
           },
         };

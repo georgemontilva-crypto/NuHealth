@@ -1,8 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { KeyRound, Lock, Pencil, Plus, Stethoscope, UserCog } from "lucide-react";
+import { KeyRound, Lock, Pencil, Plus, Stethoscope, UserCog, SmartphoneNfc } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { ROLES, ROLE_LABELS, fullNameSchema, passwordSchema, userCreateInput, type Role } from "@nuhealth/shared";
 import PasswordInput from "../components/PasswordInput";
+import { ConfirmCode } from "../components/SecondFactor";
 import Select from "../components/Select";
 import { Avatar, Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, Notice, PageHeader, Spinner, Switch, autoFocusOnDesktop } from "../components/ui";
 import { errorMessage, queryClient, useTRPC, type Outputs } from "../lib/api";
@@ -132,10 +133,47 @@ function EditUser({ user, onClose }: { user: User; onClose: () => void }) {
   );
 }
 
+function ResetSecondFactor({ user, onClose }: { user: User; onClose: () => void }) {
+  const trpc = useTRPC();
+  const [code, setCode] = useState("");
+  const reset = useMutation(
+    trpc.users.resetSecondFactor.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries();
+        onClose();
+      },
+    }),
+  );
+  return (
+    <Modal title="Quitar el segundo factor" subtitle={`${user.fullName} volverá a entrar solo con su contraseña y tendrá que activarlo de nuevo. Sus sesiones abiertas se cierran.`} onClose={onClose} size="sm">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          reset.mutate({ id: user.id, ...(code.trim() ? { code } : {}) });
+        }}
+        className="space-y-4"
+      >
+        <p className="text-[15px] text-ink-2">Hazlo solo si confirmaste en persona que perdió o cambió su teléfono.</p>
+        <ConfirmCode value={code} onChange={setCode} />
+        {reset.isError ? <Notice>{errorMessage(reset.error)}</Notice> : null}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={reset.isPending}>
+            Quitar
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
   const trpc = useTRPC();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const reset = useMutation(trpc.users.resetPassword.mutationOptions({ onSuccess: onClose }));
 
   const submit = (e: FormEvent) => {
@@ -146,7 +184,7 @@ function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
       return;
     }
     setError(null);
-    reset.mutate({ id: user.id, password });
+    reset.mutate({ id: user.id, password, ...(code.trim() ? { code } : {}) });
   };
 
   return (
@@ -155,6 +193,7 @@ function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
         <Field label="Nueva contraseña" error={error ?? undefined} hint="Mínimo 10 caracteres, con letras y números.">
           <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="new-password" />
         </Field>
+        <ConfirmCode value={code} onChange={setCode} />
         {reset.isError ? <Notice>{errorMessage(reset.error)}</Notice> : null}
         <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onClose}>
@@ -174,6 +213,7 @@ export default function Users() {
   const me = useSession();
   const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState<User | null>(null);
+  const [unlinking, setUnlinking] = useState<User | null>(null);
   const [editing, setEditing] = useState<User | null>(null);
 
   const list = useQuery(trpc.users.list.queryOptions());
@@ -221,6 +261,7 @@ export default function Users() {
                       <span className={user.active ? "truncate" : "truncate text-ink-3 line-through"}>{user.fullName}</span>
                       <Pencil className="size-3.5 shrink-0 text-ink-3 transition group-hover:text-ink" aria-hidden />
                       {isMe ? <Badge>Tú</Badge> : null}
+                      {user.secondFactor ? <Badge>2 pasos</Badge> : null}
                       {user.locked ? (
                         <Badge solid>
                           <Lock className="size-3" /> Bloqueado
@@ -250,6 +291,11 @@ export default function Users() {
                     <IconButton label={`Restablecer contraseña de ${user.fullName}`} onClick={() => setResetting(user)}>
                       <KeyRound className="size-[18px]" />
                     </IconButton>
+                    {user.secondFactor && !isMe ? (
+                      <IconButton label={`Quitar el segundo factor de ${user.fullName} (perdió su teléfono)`} onClick={() => setUnlinking(user)}>
+                        <SmartphoneNfc className="size-[18px]" />
+                      </IconButton>
+                    ) : null}
                     <Switch
                       checked={user.active}
                       disabled={isMe}
@@ -267,6 +313,7 @@ export default function Users() {
       {creating ? <NewUser onClose={() => setCreating(false)} /> : null}
       {editing ? <EditUser user={editing} onClose={() => setEditing(null)} /> : null}
       {resetting ? <ResetPassword user={resetting} onClose={() => setResetting(null)} /> : null}
+      {unlinking ? <ResetSecondFactor user={unlinking} onClose={() => setUnlinking(null)} /> : null}
     </>
   );
 }

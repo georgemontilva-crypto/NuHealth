@@ -10,7 +10,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | --- | --- |
 | Servidor local (Node.js + tRPC + Drizzle + PostgreSQL) | Funciona |
 | Configuración inicial de la clínica y del administrador | Funciona |
-| Inicio de sesión, bloqueo tras 5 intentos fallidos, cierre por inactividad | Funciona |
+| Inicio de sesión con freno a intentos por equipo (no bloquea la cuenta a los demás) y cierre por inactividad | Funciona |
+| Segundo factor con códigos de 30 segundos (Google Authenticator, Microsoft Authenticator, Authy), códigos de recuperación y confirmación con código en acciones delicadas | Funciona |
 | Usuarios con 8 roles y permisos por acción | Funciona |
 | Auditoría encadenada con hash; la base rechaza modificarla o borrarla | Funciona |
 | Pacientes: registro, búsqueda, ficha y edición | Funciona |
@@ -231,6 +232,15 @@ Para compilar la app en tu PC necesitas además [Rust](https://rustup.rs) y las 
 npm run tauri -- dev
 ```
 
+## Acceso y segundo factor
+
+- **Intentos fallidos.** Cinco fallos seguidos desde un equipo contra un usuario frenan a ese equipo 15 minutos; los demás equipos siguen entrando. Veinte fallos de un equipo contra cualquier usuario lo dejan fuera para todos. La cuenta completa solo se bloquea ante un ataque desde muchos equipos (40 fallos), y aun así se entra desde la computadora del servidor.
+- **Segundo factor.** Cada persona lo activa en **Ajustes → Segundo factor**: escanea un código QR con una app de códigos (Google Authenticator, Microsoft Authenticator, Authy o cualquiera compatible con TOTP) y desde entonces, para entrar, hacen falta la contraseña y el código de 6 dígitos que cambia cada 30 segundos. Funciona sin internet; solo necesita que la hora del teléfono y la del servidor estén correctas. Las cuentas de administración ven un aviso hasta que lo activan.
+- **Códigos de recuperación.** Al activarlo se entregan 8 códigos de un solo uso por si se pierde el teléfono. Si tampoco se tienen, otro administrador quita el segundo factor de esa persona en **Usuarios**.
+- **Acciones delicadas.** Ver la clave de recuperación de los respaldos, cambiar la contraseña de otra persona y quitarle el segundo factor piden un código vigente a quien tiene segundo factor.
+- **Qué ve cada rol de la ficha.** Los antecedentes solo los ve y los escribe quien tiene acceso a la historia clínica. Las alergias las ven además recepción, farmacia y laboratorio. Caja y auditoría no reciben ninguna de las dos.
+- Detrás de un proxy (Railway), define `NUHEALTH_TRUST_PROXY=1` para que el freno por equipo use la dirección real de cada visitante.
+
 ## Antes de usarlo con pacientes
 
 - [`docs/revision-legal.md`](docs/revision-legal.md): el temario para revisar con un abogado o asesor sanitario del país.
@@ -238,6 +248,6 @@ npm run tauri -- dev
 
 ## Seguridad: lo que ya está y lo que falta
 
-Ya está: contraseñas con Argon2id, sesiones con token que solo se guarda como hash, bloqueo por intentos fallidos, permisos por rol en cada operación del servidor, auditoría inmutable, conexión cifrada en la red local, respaldos cifrados y licencias firmadas con Ed25519.
+Ya está: contraseñas con Argon2id, segundo factor con códigos de 30 segundos, sesiones con token que solo se guarda como hash, freno a intentos fallidos por equipo, permisos por rol en cada operación del servidor, auditoría inmutable, conexión cifrada en la red local, respaldos cifrados y licencias firmadas con Ed25519.
 
 Falta antes de usarlo con pacientes reales: activar BitLocker en el equipo del servidor, activar la verificación de licencias, firmar el instalador y revisión legal.
