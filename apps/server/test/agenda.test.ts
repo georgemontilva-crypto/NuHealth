@@ -52,7 +52,8 @@ describe("profesionales", () => {
   it("los médicos atienden pacientes por defecto y el resto no", async () => {
     const admin = await env.callerFor(adminToken);
     const doctors = await admin.agenda.doctors();
-    expect(doctors.map((d) => d.fullName)).toEqual(["Dr. Pedro Ruiz", "Dra. Laura Méndez"]);
+    // El orden alfabético depende del idioma de la base (con reglas del español, "Dra." va antes que "Dr. P…").
+    expect(doctors.map((d) => d.fullName).sort()).toEqual(["Dr. Pedro Ruiz", "Dra. Laura Méndez"]);
     expect(doctors.find((d) => d.id === doctorId)?.specialty).toBe("Pediatría");
   });
 
