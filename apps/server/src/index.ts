@@ -9,6 +9,7 @@ import { adoptEmbeddedData } from "./lib/adoptEmbedded";
 import { preUpdateBackup, startBackupScheduler } from "./lib/backup";
 import { computeServerId } from "./lib/license";
 import { logToFile } from "./lib/logfile";
+import { startPortalSync } from "./lib/portalSync";
 import { setupCode } from "./lib/setupCode";
 import { ensureTls, type TlsMaterial } from "./lib/tls";
 import { findUiDir } from "./paths";
@@ -68,6 +69,7 @@ if (config.tls) {
   }
 }
 const app = createApp(database, config, serverId, tls);
+const stopPortal = startPortalSync(database, config.dataDir);
 const stopBackups = startBackupScheduler(database, config.dataDir, openDatabase);
 
 const [firstUser] = await database.db.select({ id: users.id }).from(users).limit(1);
@@ -96,6 +98,7 @@ secureServer?.on("error", (error) => console.error(`No se pudo abrir el puerto s
 
 async function shutdown() {
   stopBackups();
+  stopPortal();
   server.close();
   secureServer?.close();
   await database.close();

@@ -29,6 +29,7 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Medicamentos en hospitalización: indicación con dosis, vía y frecuencia, registro de cada dosis dada o no dada con quién y cuándo, aviso de la dosis que toca | Funciona |
 | Reportes por periodo: atención, morbilidad por diagnóstico y sexo, ingresos por servicio, consultas por profesional y hospitalización, con exportación a Excel | Funciona |
 | Respaldos verificados: cada respaldo se vuelve a leer y descifrar, y cada semana se restaura en una base de prueba; respaldo automático antes de cada actualización | Funciona |
+| App del paciente (aparte, conectada por un enlace de sincronización): resultados validados, pedir, confirmar y cancelar citas presenciales o virtuales, código de identidad para recepción, llamada de emergencia | Primera etapa; ver [docs/app-paciente.md](docs/app-paciente.md) |
 | Factura fiscal | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
@@ -84,6 +85,8 @@ npm run typecheck
 apps/
   server/     Servidor local: API, base de datos, auditoría
   desktop/    Interfaz (React) y envoltorio de escritorio (src-tauri)
+  portal/     Servicio en internet de la app del paciente (aparte de la clínica)
+  paciente/   App del paciente: web instalable en el teléfono
 packages/
   shared/     Roles, permisos y validaciones que comparten servidor e interfaz
 ```
@@ -241,6 +244,12 @@ npm run tauri -- dev
 - **Acciones delicadas.** Ver la clave de recuperación de los respaldos, cambiar la contraseña de otra persona y quitarle el segundo factor piden un código vigente a quien tiene segundo factor.
 - **Qué ve cada rol de la ficha.** Los antecedentes solo los ve y los escribe quien tiene acceso a la historia clínica. Las alergias las ven además recepción, farmacia y laboratorio. Caja y auditoría no reciben ninguna de las dos.
 - Detrás de un proxy (Railway), define `NUHEALTH_TRUST_PROXY=1` para que el freno por equipo use la dirección real de cada visitante.
+
+## App del paciente
+
+Va aparte del sistema de la clínica y vive en internet. NuHealth no se expone: es la clínica la que
+llama al servicio cada minuto, sube lo que cada paciente puede ver y baja lo que pidió. Cómo
+publicarla, enlazarla y darle acceso a un paciente está en [docs/app-paciente.md](docs/app-paciente.md).
 
 ## Antes de usarlo con pacientes
 

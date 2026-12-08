@@ -1,0 +1,31 @@
+{
+  "name": "@nuhealth/portal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Servicio en la nube de la app del paciente. Independiente del sistema de la clínica: solo se hablan por el enlace de sincronización.",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "npm run build -w @nuhealth/paciente && node build.mjs",
+    "start": "node dist/index.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@node-rs/argon2": "^2.2.2",
+    "@nuhealth/shared": "*",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.0",
+    "esbuild": "^0.27.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

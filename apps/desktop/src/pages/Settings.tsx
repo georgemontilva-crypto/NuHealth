@@ -8,6 +8,7 @@ import { COUNTRIES, ROLE_LABELS, changePasswordInput, clinicInput, country as co
 import BackupsCard from "../components/BackupsCard";
 import ConnectionCard from "../components/ConnectionCard";
 import LicenseCard from "../components/LicenseCard";
+import { PatientAppCard } from "../components/PatientApp";
 import PasswordInput from "../components/PasswordInput";
 import ProtectionCard from "../components/ProtectionCard";
 import SecondFactorCard from "../components/SecondFactor";
@@ -257,6 +258,7 @@ export default function Settings() {
               <ProtectionCard />
             </>
           ) : null}
+          {can("clinic.manage") ? <PatientAppCard /> : null}
           {can("backups.manage") ? <BackupsCard /> : null}
         </div>
       </div>

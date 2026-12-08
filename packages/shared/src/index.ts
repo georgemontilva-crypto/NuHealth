@@ -6,6 +6,7 @@ export * from "./lab";
 export * from "./pharmacy";
 export * from "./allergies";
 export * from "./documents";
+export * from "./portal";
 import { COUNTRY_CODES } from "./countries";
 
 /* ───────────── Roles y permisos ───────────── */
@@ -62,6 +63,7 @@ export const PERMISSIONS = [
   "documents.view",
   "documents.add",
   "reports.view",
+  "portal.invite",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -69,12 +71,12 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
   // Hospitalización: el médico ingresa, evoluciona, indica y egresa; enfermería ve el censo y escribe sus notas;
   // recepción ve qué camas están ocupadas (sin las notas clínicas). Configurar camas es de administración.
-  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request", "pharmacy.view", "inpatient.view", "inpatient.note", "inpatient.admit", "documents.view", "documents.add"],
+  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request", "pharmacy.view", "inpatient.view", "inpatient.note", "inpatient.admit", "documents.view", "documents.add", "portal.invite"],
   // Enfermería consulta la historia pero no escribe ni firma consultas.
-  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view", "inpatient.view", "inpatient.note", "documents.view", "documents.add"],
+  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view", "inpatient.view", "inpatient.note", "documents.view", "documents.add", "portal.invite"],
   // Cobrar incluye registrar pagos y actualizar la tasa del día; configurar monedas, precios y anular es de administración.
   // Recepción registra órdenes de laboratorio (pacientes que llegan con una indicación), pero no ve resultados de la historia.
-  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request", "inpatient.view", "documents.view", "documents.add"],
+  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request", "inpatient.view", "documents.view", "documents.add", "portal.invite"],
   caja: ["patients.view", "agenda.view", "billing.view", "billing.charge"],
   laboratorio: ["patients.view", "lab.view", "lab.request", "lab.result", "lab.manage"],
   farmacia: ["patients.view", "pharmacy.view", "pharmacy.dispense", "pharmacy.manage"],
@@ -473,9 +475,12 @@ export const appointmentInput = z.object({
   doctorId: z.uuid("Elige el profesional"),
   startsAt: z.date("Elige la fecha y la hora"),
   durationMinutes: z.number().int().min(5).max(480),
+  /** Presencial en la clínica o virtual (telemedicina). */
+  modality: z.enum(["presencial", "virtual"]).default("presencial"),
   reason: optionalText(200),
   notes: optionalText(1000),
 });
+export const APPOINTMENT_MODALITY_LABELS = { presencial: "Presencial", virtual: "Virtual" } as const;
 export type AppointmentInput = z.infer<typeof appointmentInput>;
 
 /* ───────────── Respaldos ───────────── */
@@ -597,6 +602,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "certificate.issued": "Documento emitido (constancia, reposo, referencia…)",
   "certificate.viewed": "Documento emitido abierto",
   "certificate.voided": "Documento emitido anulado",
+  "portal.configured": "App del paciente configurada",
+  "portal.invited": "Acceso a la app entregado a un paciente",
+  "portal.revoked": "Acceso a la app retirado a un paciente",
+  "portal.activated": "Paciente activó su cuenta en la app",
+  "portal.checkin": "Identidad de un paciente verificada con la app",
+  "portal.appointment_requested": "Cita pedida desde la app",
+  "portal.appointment_confirmed": "Cita confirmada desde la app",
+  "portal.appointment_cancelled": "Cita cancelada desde la app",
   "inpatient.bed_saved": "Cama modificada",
   "inpatient.admitted": "Paciente hospitalizado",
   "inpatient.viewed": "Hospitalización abierta",
@@ -610,4 +623,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.20.0";
+export const APP_VERSION = "0.21.0";

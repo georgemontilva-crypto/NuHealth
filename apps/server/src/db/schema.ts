@@ -17,6 +17,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   AdministrationStatus,
+  AppointmentModality,
   AdmissionStatus,
   AppointmentStatus,
   CertificateKind,
@@ -169,6 +170,10 @@ export const appointments = pgTable(
     status: text("status").$type<AppointmentStatus>().notNull().default("programada"),
     reason: text("reason"),
     notes: text("notes"),
+    /** Presencial o virtual (telemedicina). */
+    modality: text("modality").$type<AppointmentModality>().notNull().default("presencial"),
+    /** Quién la creó: la clínica o el paciente desde la app. */
+    origin: text("origin").$type<"clinica" | "app">().notNull().default("clinica"),
     createdBy: uuid("created_by"),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
@@ -700,4 +705,44 @@ export const certificates = pgTable(
     voidReason: text("void_reason"),
   },
   (t) => [index("certificates_idx").on(t.patientId, t.createdAt)],
+);
+
+/* ───────────── App del paciente ───────────── */
+
+/**
+ * Acceso de un paciente a la app. La clínica le entrega en persona un código de activación; con
+ * él y su documento crea su cuenta. Desde entonces lo que puede ver se publica en la app.
+ */
+export const portalAccess = pgTable("portal_access", {
+  patientId: uuid("patient_id")
+    .primaryKey()
+    .references(() => patients.id),
+  status: text("status").$type<"invitado" | "activo" | "revocado">().notNull(),
+  /** Hash del código de activación vigente. */
+  codeHash: text("code_hash"),
+  codeExpiresAt: ts("code_expires_at"),
+  /** Secreto del código de identidad que muestra la app y comprueba recepción (sin internet). */
+  checkinSecret: text("checkin_secret").notNull(),
+  checkinLastStep: bigint("checkin_last_step", { mode: "number" }),
+  invitedBy: uuid("invited_by").references(() => users.id),
+  invitedAt: ts("invited_at").notNull().defaultNow(),
+  activatedAt: ts("activated_at"),
+  revokedAt: ts("revoked_at"),
+});
+
+/** Lo que los pacientes pidieron desde la app y cómo respondió la clínica. Evita ejecutar dos veces lo mismo. */
+export const portalActions = pgTable(
+  "portal_actions",
+  {
+    id: uuid("id").primaryKey(),
+    patientId: uuid("patient_id").notNull(),
+    type: text("type").notNull(),
+    payload: jsonb("payload").notNull(),
+    ok: boolean("ok").notNull(),
+    message: text("message").notNull().default(""),
+    receivedAt: ts("received_at").notNull().defaultNow(),
+    /** Cuándo la app confirmó haber recibido la respuesta. */
+    reportedAt: ts("reported_at"),
+  },
+  (t) => [index("portal_actions_pending_idx").on(t.reportedAt)],
 );

@@ -11,7 +11,7 @@ import {
 import DatePicker, { todayIso } from "../components/DatePicker";
 import PatientPicker, { type PickedPatient } from "../components/PatientPicker";
 import Select from "../components/Select";
-import { Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, Notice, PageHeader, Spinner, Textarea, cn } from "../components/ui";
+import { Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, Notice, PageHeader, Segmented, Spinner, Textarea, cn } from "../components/ui";
 import { errorMessage, queryClient, useTRPC, type Outputs } from "../lib/api";
 import { formatLongDate, formatTime, recordNo } from "../lib/format";
 import { useCan, useSession } from "../lib/session";
@@ -92,6 +92,7 @@ function AppointmentForm({
     date: appointment ? iso(appointment.startsAt) : day,
     time: appointment ? formatTime(appointment.startsAt) : day === todayIso() ? nextHalfHour() : "08:00",
     duration: String(appointment?.durationMinutes ?? 30),
+    modality: (appointment?.modality === "virtual" ? "virtual" : "presencial") as "presencial" | "virtual",
     reason: appointment?.reason ?? "",
     notes: appointment?.notes ?? "",
   }));
@@ -117,6 +118,7 @@ function AppointmentForm({
       doctorId: chosenDoctor,
       startsAt: form.date ? fromIso(form.date, form.time) : undefined,
       durationMinutes: Number(form.duration),
+      modality: form.modality,
       reason: form.reason,
       notes: form.notes,
     });
@@ -158,6 +160,16 @@ function AppointmentForm({
             <Select label="Duración" value={form.duration} onChange={(duration) => setForm((f) => ({ ...f, duration }))} options={DURATIONS} />
           </Field>
         </div>
+        <Field label="Modalidad">
+          <Segmented
+            value={form.modality}
+            onChange={(modality) => setForm((f) => ({ ...f, modality }))}
+            options={[
+              { value: "presencial", label: "Presencial" },
+              { value: "virtual", label: "Virtual" },
+            ]}
+          />
+        </Field>
         <Field label="Motivo">
           <Input value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} placeholder="Control, primera consulta…" autoComplete="off" />
         </Field>
@@ -232,6 +244,12 @@ function AppointmentDetail({ appointment, onClose, onEdit }: { appointment: Appo
                   {appointment.patientPhone}
                 </a>
               </dd>
+            </div>
+          ) : null}
+          {appointment.modality === "virtual" || appointment.origin === "app" ? (
+            <div className="flex flex-wrap gap-2">
+              {appointment.modality === "virtual" ? <Badge solid>Cita virtual</Badge> : null}
+              {appointment.origin === "app" ? <Badge>Pedida por la app</Badge> : null}
             </div>
           ) : null}
           {appointment.reason ? <p className="rounded-2xl bg-field px-4 py-3">{appointment.reason}</p> : null}
@@ -431,7 +449,8 @@ export default function Agenda() {
                           {a.patientLastName}, {a.patientFirstName}
                         </span>
                         <span className="block truncate text-[13px] text-ink-3">
-                          {[a.reason, doctorId === "all" ? a.doctorName : null].filter(Boolean).join(" · ") || "Sin motivo indicado"}
+                          {[a.modality === "virtual" ? "Virtual" : null, a.origin === "app" ? "Pedida por la app" : null, a.reason, doctorId === "all" ? a.doctorName : null].filter(Boolean).join(" · ") ||
+                            "Sin motivo indicado"}
                         </span>
                       </span>
                       <StatusBadge status={a.status} />

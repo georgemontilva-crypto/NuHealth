@@ -42,7 +42,7 @@ async function assertParticipants(tx: Executor, input: Pick<AppointmentInput, "p
  * Impide que un profesional tenga dos citas a la misma hora.
  * Un bloqueo por profesional ordena las reservas simultáneas.
  */
-async function assertSlotFree(tx: Executor, doctorId: string, startsAt: Date, durationMinutes: number, exceptId?: string) {
+export async function assertSlotFree(tx: Executor, doctorId: string, startsAt: Date, durationMinutes: number, exceptId?: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`agenda:${doctorId}`}))`);
   const endsAt = new Date(startsAt.getTime() + durationMinutes * 60_000);
   const [clash] = await tx
@@ -90,6 +90,8 @@ export const agendaRouter = router({
           status: appointments.status,
           reason: appointments.reason,
           notes: appointments.notes,
+          modality: appointments.modality,
+          origin: appointments.origin,
           patientId: appointments.patientId,
           patientFirstName: patients.firstName,
           patientLastName: patients.lastName,
@@ -125,6 +127,7 @@ export const agendaRouter = router({
           doctorId: input.doctorId,
           startsAt: input.startsAt,
           durationMinutes: input.durationMinutes,
+          modality: input.modality,
           reason: input.reason || null,
           notes: input.notes || null,
           createdBy: ctx.user.id,
@@ -161,6 +164,7 @@ export const agendaRouter = router({
           doctorId: input.data.doctorId,
           startsAt: input.data.startsAt,
           durationMinutes: input.data.durationMinutes,
+          modality: input.data.modality,
           reason: input.data.reason || null,
           notes: input.data.notes || null,
           // Al reprogramar una cita marcada como inasistencia vuelve a quedar programada.

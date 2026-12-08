@@ -1,0 +1,339 @@
+import { hash, verify } from "@node-rs/argon2";
+import express, { type Express, type Request, type Response } from "express";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import {
+  PORTAL_PROTOCOL,
+  appointmentRefPayload,
+  appointmentRequestPayload,
+  passwordSchema,
+  portalBooking,
+  portalClinic,
+  portalPatient,
+  portalSyncRequest,
+  type PortalSyncResponse,
+} from "@nuhealth/shared";
+import type { Sql, Store } from "./db";
+
+export interface PortalConfig {
+  /** Clave de enlace: la misma que se escribe en NuHealth. Sin ella, la clínica no puede sincronizar. */
+  syncKey: string | null;
+  /** Carpeta con la app web compilada. */
+  uiDir: string | null;
+  sessionDays: number;
+}
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const cleanDocument = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const cleanCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const hashPassword = (password: string) => hash(password, { algorithm: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+const checkPassword = (stored: string, password: string) => verify(stored, password).catch(() => false);
+
+type Patient = z.infer<typeof portalPatient>;
+type Booking = z.infer<typeof portalBooking>;
+
+/** Freno a quien adivina claves o códigos de activación: por dirección y por documento. */
+class Throttle {
+  private readonly hits = new Map<string, number[]>();
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs: number,
+  ) {}
+  private recent(key: string, now: number) {
+    const list = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
+    if (list.length) this.hits.set(key, list);
+    else this.hits.delete(key);
+    return list;
+  }
+  blocked(key: string, now = Date.now()) {
+    return this.recent(key, now).length >= this.limit;
+  }
+  fail(key: string, now = Date.now()) {
+    this.hits.set(key, [...this.recent(key, now), now]);
+    if (this.hits.size > 50_000) this.hits.clear();
+  }
+  clear(key: string) {
+    this.hits.delete(key);
+  }
+}
+
+const getMeta = async <T>(sql: Sql, key: string): Promise<T | null> => ((await sql.query<{ value: T }>("select value from meta where key = $1", [key])).rows[0]?.value ?? null);
+const setMeta = (sql: Sql, key: string, value: unknown) =>
+  sql.query("insert into meta (key, value) values ($1, $2::jsonb) on conflict (key) do update set value = excluded.value, updated_at = now()", [key, JSON.stringify(value)]);
+
+export function createPortal(store: Store, config: PortalConfig): Express {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  // Por documento el freno es estricto; por dirección es más amplio, porque en la sala de espera
+  // muchos pacientes comparten la misma conexión.
+  const byDocument = new Throttle(8, 15 * 60_000);
+  const byAddress = new Throttle(40, 15 * 60_000);
+  const attempts = {
+    blocked: (req: Request, document: string) => byDocument.blocked(document) || byAddress.blocked(req.ip ?? ""),
+    fail: (req: Request, document: string) => (byDocument.fail(document), byAddress.fail(req.ip ?? "")),
+    clear: (document: string) => byDocument.clear(document),
+  };
+
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+    next();
+  });
+  app.get("/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  const fail = (res: Response, status: number, error: string) => {
+    res.status(status).json({ error });
+  };
+  const handle = (work: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response) => {
+    work(req, res).catch((error: unknown) => {
+      if (error instanceof z.ZodError) return fail(res, 400, error.issues[0]?.message ?? "Revisa los datos.");
+      console.error("App del paciente:", error);
+      fail(res, 500, "Algo falló. Intenta de nuevo en un momento.");
+    });
+  };
+
+  /* ───────────── Enlace con la clínica ───────────── */
+
+  app.post(
+    "/api/sync",
+    express.json({ limit: "25mb" }),
+    handle(async (req, res) => {
+      if (!config.syncKey) return fail(res, 503, "Este servicio no tiene configurada la clave de enlace (PORTAL_SYNC_KEY).");
+      const given = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim() ?? "";
+      const a = Buffer.from(sha256(given));
+      const b = Buffer.from(sha256(config.syncKey));
+      if (!given || !timingSafeEqual(a, b)) return fail(res, 401, "Clave de enlace incorrecta.");
+      const body = portalSyncRequest.parse(req.body);
+
+      const response = await store.tx<PortalSyncResponse>(async (sql) => {
+        await setMeta(sql, "clinic", body.clinic);
+        await setMeta(sql, "booking", body.booking);
+        await setMeta(sql, "synced", { at: new Date().toISOString() });
+
+        // Acceso retirado por la clínica: la cuenta y todo lo suyo desaparecen de aquí.
+        for (const patientId of body.revoked) {
+          await sql.query("delete from accounts where patient_id = $1", [patientId]);
+          await sql.query("delete from patients where patient_id = $1", [patientId]);
+          await sql.query("delete from invites where patient_id = $1", [patientId]);
+          await sql.query("delete from actions where patient_id = $1", [patientId]);
+        }
+
+        // Invitaciones vigentes: se reemplazan por las que manda la clínica.
+        await sql.query("delete from invites");
+        for (const invite of body.invites) {
+          await sql.query("insert into invites (patient_id, document, code_hash, expires_at) values ($1, $2, $3, $4)", [invite.patientId, invite.document, invite.codeHash, invite.expiresAt]);
+        }
+
+        // Lo que cada paciente puede ver. Lo que la clínica dejó de enviar se borra.
+        const sent = body.patients.map((p) => p.patientId);
+        for (const patient of body.patients) {
+          await sql.query("insert into patients (patient_id, data) values ($1, $2::jsonb) on conflict (patient_id) do update set data = excluded.data, updated_at = now()", [patient.patientId, JSON.stringify(patient)]);
+        }
+        const stale = (await sql.query<{ patient_id: string }>("select patient_id from patients")).rows.map((r) => r.patient_id).filter((id) => !sent.includes(id));
+        for (const patientId of stale) await sql.query("delete from patients where patient_id = $1", [patientId]);
+
+        // Respuestas de la clínica a lo que pidieron los pacientes.
+        for (const result of body.results) {
+          await sql.query("update actions set ok = $2, message = $3, resolved_at = now() where id = $1 and resolved_at is null", [result.actionId, result.ok, result.message]);
+        }
+
+        const actions = await sql.query<{ id: string; patient_id: string; type: string; payload: Record<string, unknown>; created_at: Date }>(
+          "select id, patient_id, type, payload, created_at from actions where resolved_at is null order by created_at asc limit 500",
+        );
+        // Cuentas ya creadas que la clínica todavía tiene como invitación pendiente.
+        const accounts = (await sql.query<{ patient_id: string }>("select patient_id from accounts")).rows.map((r) => r.patient_id);
+        return {
+          protocol: PORTAL_PROTOCOL,
+          actions: actions.rows.map((row) => ({ id: row.id, patientId: row.patient_id, type: row.type as never, payload: row.payload, createdAt: new Date(row.created_at).toISOString() })),
+          activated: accounts.filter((id) => !sent.includes(id)),
+        };
+      });
+      res.json(response);
+    }),
+  );
+
+  /* ───────────── Cuenta del paciente ───────────── */
+
+  const json = express.json({ limit: "64kb" });
+  const BAD_LOGIN = "Documento o contraseña incorrectos.";
+
+  async function startSession(sql: Sql, patientId: string): Promise<string> {
+    const token = randomBytes(32).toString("base64url");
+    await sql.query("insert into sessions (token_hash, patient_id, expires_at) values ($1, $2, now() + make_interval(days => $3))", [sha256(token), patientId, config.sessionDays]);
+    await sql.query("update accounts set last_login_at = now() where patient_id = $1", [patientId]);
+    return token;
+  }
+
+  app.post(
+    "/api/activate",
+    json,
+    handle(async (req, res) => {
+      const input = z.object({ document: z.string().trim().min(4, "Escribe tu documento").max(40), code: z.string().trim().min(6, "Escribe el código que te dieron en la clínica").max(20), password: passwordSchema }).parse(req.body);
+      const document = cleanDocument(input.document);
+      if (attempts.blocked(req, document)) return fail(res, 429, "Demasiados intentos. Espera 15 minutos y vuelve a probar.");
+
+      const token = await store.tx(async (sql) => {
+        const invite = (await sql.query<{ patient_id: string; code_hash: string; expires_at: Date }>("select patient_id, code_hash, expires_at from invites where document = $1", [document])).rows[0];
+        if (!invite || new Date(invite.expires_at) < new Date() || invite.code_hash !== sha256(cleanCode(input.code))) return null;
+        await sql.query("delete from accounts where patient_id = $1 or document = $2", [invite.patient_id, document]);
+        await sql.query("insert into accounts (patient_id, document, password_hash) values ($1, $2, $3)", [invite.patient_id, document, await hashPassword(input.password)]);
+        await sql.query("delete from invites where patient_id = $1", [invite.patient_id]);
+        return startSession(sql, invite.patient_id);
+      });
+      if (!token) {
+        attempts.fail(req, document);
+        return fail(res, 400, "El documento o el código no coinciden, o el código ya venció. Pide uno nuevo en la clínica.");
+      }
+      res.json({ token });
+    }),
+  );
+
+  app.post(
+    "/api/login",
+    json,
+    handle(async (req, res) => {
+      const input = z.object({ document: z.string().trim().min(1).max(40), password: z.string().min(1).max(128) }).parse(req.body);
+      const document = cleanDocument(input.document);
+      if (attempts.blocked(req, document)) return fail(res, 429, "Demasiados intentos. Espera 15 minutos y vuelve a probar.");
+      const account = (await store.query<{ patient_id: string; password_hash: string }>("select patient_id, password_hash from accounts where document = $1", [document])).rows[0];
+      // Se calcula un hash igualmente para que la respuesta tarde lo mismo exista o no la cuenta.
+      const ok = account ? await checkPassword(account.password_hash, input.password) : (await hashPassword(input.password), false);
+      if (!account || !ok) {
+        attempts.fail(req, document);
+        return fail(res, 401, BAD_LOGIN);
+      }
+      attempts.clear(document);
+      res.json({ token: await startSession(store, account.patient_id) });
+    }),
+  );
+
+  /** Paciente de la sesión, o null. Renueva la sesión mientras se use. */
+  async function patientOf(req: Request): Promise<string | null> {
+    const token = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim();
+    if (!token) return null;
+    const row = (
+      await store.query<{ patient_id: string }>(
+        "update sessions set last_seen_at = now(), expires_at = now() + make_interval(days => $2) where token_hash = $1 and expires_at > now() returning patient_id",
+        [sha256(token), config.sessionDays],
+      )
+    ).rows[0];
+    return row?.patient_id ?? null;
+  }
+  const authed = (work: (req: Request, res: Response, patientId: string) => Promise<void>) =>
+    handle(async (req, res) => {
+      const patientId = await patientOf(req);
+      if (!patientId) return fail(res, 401, "Tu sesión terminó. Entra de nuevo.");
+      await work(req, res, patientId);
+    });
+
+  app.post(
+    "/api/logout",
+    handle(async (req, res) => {
+      const token = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim();
+      if (token) await store.query("delete from sessions where token_hash = $1", [sha256(token)]);
+      res.json({ ok: true });
+    }),
+  );
+
+  /** Todo lo que la app muestra, en una sola llamada. */
+  app.get(
+    "/api/me",
+    authed(async (_req, res, patientId) => {
+      const clinic = (await getMeta<z.infer<typeof portalClinic>>(store, "clinic")) ?? { name: "", phone: "", address: "", emergencyPhone: "" };
+      const booking = (await getMeta<Booking>(store, "booking")) ?? { enabled: false, allowVirtual: false, doctors: [], slots: [] };
+      const synced = await getMeta<{ at: string }>(store, "synced");
+      const patient = (await store.query<{ data: Patient }>("select data from patients where patient_id = $1", [patientId])).rows[0]?.data ?? null;
+      const requests = (
+        await store.query<{ id: string; type: string; payload: Record<string, unknown>; created_at: Date; ok: boolean | null; message: string }>(
+          "select id, type, payload, created_at, ok, message from actions where patient_id = $1 order by created_at desc limit 30",
+          [patientId],
+        )
+      ).rows;
+      // Horarios ya pedidos por alguien y todavía sin respuesta: no se ofrecen dos veces.
+      const taken = (await store.query<{ payload: { doctorId?: string; startsAt?: string } }>("select payload from actions where type = 'appointment.request' and resolved_at is null")).rows.map(
+        (r) => `${r.payload.doctorId}|${r.payload.startsAt}`,
+      );
+      const soon = Date.now() + 60 * 60_000;
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        clinic,
+        syncedAt: synced?.at ?? null,
+        // Mientras la clínica no haya sincronizado tras crear la cuenta, todavía no hay datos.
+        patient,
+        booking: { ...booking, slots: booking.slots.filter((s) => new Date(s.startsAt).getTime() > soon && !taken.includes(`${s.doctorId}|${s.startsAt}`)) },
+        requests: requests.map((r) => ({ id: r.id, type: r.type, payload: r.payload, createdAt: new Date(r.created_at).toISOString(), status: r.ok === null ? "pendiente" : r.ok ? "aceptada" : "rechazada", message: r.message })),
+      });
+    }),
+  );
+
+  /** El paciente pide algo: queda en cola hasta que la clínica sincronice y responda. */
+  app.post(
+    "/api/actions",
+    json,
+    authed(async (req, res, patientId) => {
+      const input = z.object({ type: z.enum(["appointment.request", "appointment.confirm", "appointment.cancel"]), payload: z.record(z.string(), z.unknown()) }).parse(req.body);
+      const patient = (await store.query<{ data: Patient }>("select data from patients where patient_id = $1", [patientId])).rows[0]?.data;
+      if (!patient) return fail(res, 409, "Tu cuenta todavía se está enlazando con la clínica. Intenta en unos minutos.");
+
+      const result = await store.tx(async (sql) => {
+        const open = Number((await sql.query<{ n: string }>("select count(*) as n from actions where patient_id = $1 and resolved_at is null", [patientId])).rows[0]?.n ?? 0);
+        if (open >= 10) return { error: "Tienes varias solicitudes esperando respuesta de la clínica. Espera a que se procesen." };
+        let payload: Record<string, unknown>;
+        if (input.type === "appointment.request") {
+          const request = appointmentRequestPayload.parse(input.payload);
+          const booking = await getMeta<Booking>(sql, "booking");
+          if (!booking?.enabled) return { error: "La clínica no está recibiendo citas por la app en este momento." };
+          if (request.modality === "virtual" && !booking.allowVirtual) return { error: "La clínica no ofrece citas virtuales por la app." };
+          if (!booking.slots.some((s) => s.doctorId === request.doctorId && s.startsAt === request.startsAt && s.minutes === request.minutes)) return { error: "Ese horario ya no está disponible. Elige otro." };
+          const clash = (await sql.query("select 1 from actions where type = 'appointment.request' and resolved_at is null and payload->>'doctorId' = $1 and payload->>'startsAt' = $2", [request.doctorId, request.startsAt])).rows[0];
+          if (clash) return { error: "Alguien acaba de pedir ese horario. Elige otro." };
+          payload = request;
+        } else {
+          const ref = appointmentRefPayload.parse(input.payload);
+          if (!patient.appointments.some((a) => a.id === ref.appointmentId)) return { error: "La cita no existe." };
+          const repeated = (await sql.query("select 1 from actions where patient_id = $1 and resolved_at is null and payload->>'appointmentId' = $2", [patientId, ref.appointmentId])).rows[0];
+          if (repeated) return { error: "Ya hay una solicitud en curso para esa cita." };
+          payload = ref;
+        }
+        const id = randomUUID();
+        await sql.query("insert into actions (id, patient_id, type, payload) values ($1, $2, $3, $4::jsonb)", [id, patientId, input.type, JSON.stringify(payload)]);
+        return { id };
+      });
+      if ("error" in result) return fail(res, 409, result.error ?? "No se pudo registrar la solicitud.");
+      res.json({ id: result.id, status: "pendiente" });
+    }),
+  );
+
+  app.post(
+    "/api/password",
+    json,
+    authed(async (req, res, patientId) => {
+      const input = z.object({ current: z.string().min(1).max(128), next: passwordSchema }).parse(req.body);
+      const account = (await store.query<{ password_hash: string }>("select password_hash from accounts where patient_id = $1", [patientId])).rows[0];
+      if (!account || !(await checkPassword(account.password_hash, input.current))) return fail(res, 400, "La contraseña actual no es correcta.");
+      await store.query("update accounts set password_hash = $2 where patient_id = $1", [patientId, await hashPassword(input.next)]);
+      res.json({ ok: true });
+    }),
+  );
+
+  app.use("/api", (_req, res) => fail(res, 404, "No existe."));
+
+  /* ───────────── La app web ───────────── */
+  if (config.uiDir && existsSync(path.join(config.uiDir, "index.html"))) {
+    const uiDir = config.uiDir;
+    app.use(express.static(uiDir, { index: false, maxAge: "1h" }));
+    app.get(/.*/, (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(path.join(uiDir, "index.html"));
+    });
+  }
+  return app;
+}

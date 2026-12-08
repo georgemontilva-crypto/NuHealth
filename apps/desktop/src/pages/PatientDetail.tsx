@@ -1,6 +1,7 @@
 import HistoryCard from "../components/HistoryCard";
 import { PatientLab } from "../components/LabOrder";
 import PatientAdmissions from "../components/PatientAdmissions";
+import { PatientAppAccess } from "../components/PatientApp";
 import PatientCharges from "../components/PatientCharges";
 import { PatientAttachments, PatientCertificates } from "../components/PatientDocuments";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -154,6 +155,7 @@ export default function PatientDetail() {
           <PatientCertificates patient={p} />
           <PatientAttachments patientId={p.id} />
           <PatientCharges patientId={p.id} />
+          <PatientAppAccess patientId={p.id} />
         </div>
       </div>
 

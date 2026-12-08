@@ -1,0 +1,296 @@
+import { portalSettingsInput } from "@nuhealth/shared";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { RefreshCw, ShieldCheck, Smartphone } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+import { errorMessage, queryClient, useTRPC } from "../lib/api";
+import { formatDateTime } from "../lib/format";
+import { useCan } from "../lib/session";
+import { Badge, Button, Card, CardTitle, Field, Input, Modal, Notice, Spinner, Switch, cn } from "./ui";
+
+const DAYS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+const ACCESS_LABELS = { sin_acceso: "Sin acceso", invitado: "Código entregado", codigo_vencido: "Código vencido", activo: "App activa", revocado: "Acceso retirado" } as const;
+
+function Toggle({ label, text, checked, onChange }: { label: string; text: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-[15px] font-medium">{label}</p>
+        <p className="mt-0.5 text-sm leading-relaxed text-ink-2">{text}</p>
+      </div>
+      <Switch checked={checked} onChange={onChange} label={label} />
+    </div>
+  );
+}
+
+/** Ajustes: enlace de la clínica con el servicio de la app del paciente. */
+export function PatientAppCard() {
+  const trpc = useTRPC();
+  const settings = useQuery(trpc.portal.settings.queryOptions());
+  const [form, setForm] = useState<null | { enabled: boolean; url: string; key: string; emergencyPhone: string; booking: { enabled: boolean; allowVirtual: boolean; days: number[]; from: string; to: string; slotMinutes: number; daysAhead: number } }>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (settings.data && !form) {
+      const { enabled, url, emergencyPhone, booking } = settings.data;
+      setForm({ enabled, url, key: "", emergencyPhone, booking });
+    }
+  }, [settings.data, form]);
+
+  const refresh = () => queryClient.invalidateQueries();
+  const save = useMutation(trpc.portal.save.mutationOptions({ onSuccess: refresh }));
+  const sync = useMutation(trpc.portal.syncNow.mutationOptions({ onSuccess: refresh }));
+  const data = settings.data;
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    const parsed = portalSettingsInput.safeParse(form);
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Revisa los datos");
+      return;
+    }
+    setError(null);
+    save.mutate(parsed.data, { onSuccess: () => setForm((f) => (f ? { ...f, key: "" } : f)) });
+  };
+  const patch = (changes: Partial<NonNullable<typeof form>>) => {
+    save.reset();
+    setForm((f) => (f ? { ...f, ...changes } : f));
+  };
+  const book = (changes: Partial<NonNullable<typeof form>["booking"]>) => {
+    save.reset();
+    setForm((f) => (f ? { ...f, booking: { ...f.booking, ...changes } } : f));
+  };
+
+  return (
+    <Card>
+      <CardTitle action={data ? <Badge solid={data.enabled}>{data.enabled ? "Activada" : "Desactivada"}</Badge> : undefined}>App del paciente</CardTitle>
+      {settings.isPending || !form ? (
+        <div className="grid place-items-center py-8">{settings.isError ? <Notice>{errorMessage(settings.error)}</Notice> : <Spinner />}</div>
+      ) : (
+        <form onSubmit={submit} noValidate className="space-y-5">
+          <p className="text-sm leading-relaxed text-ink-2">
+            Los pacientes ven sus resultados y piden citas desde su teléfono. La app vive en un servicio aparte en internet: este sistema le envía solo los datos de quienes tienen la app activa, y
+            sigue funcionando igual si se cae el internet.
+          </p>
+          <Toggle label="Activar la app del paciente" text="Mientras esté desactivada, nada sale de la clínica." checked={form.enabled} onChange={(enabled) => patch({ enabled })} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Dirección del servicio">
+              <Input value={form.url} onChange={(e) => patch({ url: e.target.value })} placeholder="https://pacientes.miclinica.com" autoComplete="off" inputMode="url" />
+            </Field>
+            <Field label="Clave de enlace" hint={data?.hasKey ? "Ya hay una clave guardada. Escribe otra solo para cambiarla." : "La misma que tiene configurada el servicio."}>
+              <Input type="password" value={form.key} onChange={(e) => patch({ key: e.target.value })} placeholder={data?.hasKey ? "••••••••••••" : "Pega la clave"} autoComplete="off" />
+            </Field>
+            <Field label="Teléfono de emergencias" hint="El que marca la app con el botón de emergencia.">
+              <Input value={form.emergencyPhone} onChange={(e) => patch({ emergencyPhone: e.target.value })} placeholder="Ambulancia o emergencias de la clínica" autoComplete="off" inputMode="tel" />
+            </Field>
+          </div>
+
+          <div className="space-y-4 rounded-[20px] bg-field p-4">
+            <Toggle label="Recibir citas por la app" text="El paciente elige entre los horarios libres de cada profesional." checked={form.booking.enabled} onChange={(enabled) => book({ enabled })} />
+            {form.booking.enabled ? (
+              <>
+                <Toggle label="Ofrecer citas virtuales" text="El paciente puede pedir la cita como telemedicina." checked={form.booking.allowVirtual} onChange={(allowVirtual) => book({ allowVirtual })} />
+                <div>
+                  <p className="mb-2 text-sm font-medium">Días en que se ofrecen citas</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DAYS.map((day, index) => {
+                      const on = form.booking.days.includes(index);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => book({ days: on ? form.booking.days.filter((d) => d !== index) : [...form.booking.days, index].sort() })}
+                          className={cn("h-10 min-w-12 rounded-full px-3 text-sm font-medium transition-colors", on ? "bg-invert text-on-invert" : "bg-surface text-ink-2")}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <Field label="Desde">
+                    <Input type="time" value={form.booking.from} onChange={(e) => book({ from: e.target.value })} />
+                  </Field>
+                  <Field label="Hasta">
+                    <Input type="time" value={form.booking.to} onChange={(e) => book({ to: e.target.value })} />
+                  </Field>
+                  <Field label="Minutos por cita">
+                    <Input type="number" min={10} max={120} step={5} value={form.booking.slotMinutes} onChange={(e) => book({ slotMinutes: Number(e.target.value) })} />
+                  </Field>
+                  <Field label="Días por delante">
+                    <Input type="number" min={1} max={60} value={form.booking.daysAhead} onChange={(e) => book({ daysAhead: Number(e.target.value) })} />
+                  </Field>
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          {data?.enabled ? (
+            <p className="text-sm text-ink-2">
+              {data.lastError
+                ? `Último intento de sincronización: ${data.lastError}`
+                : data.lastSyncAt
+                  ? `Última sincronización: ${formatDateTime(new Date(data.lastSyncAt))} · se repite sola cada minuto`
+                  : "Todavía no se ha sincronizado."}
+            </p>
+          ) : null}
+          {error || save.isError ? <Notice>{error ?? errorMessage(save.error)}</Notice> : null}
+          {sync.data && !sync.data.ok ? <Notice>{sync.data.error}</Notice> : null}
+          {sync.isError ? <Notice>{errorMessage(sync.error)}</Notice> : null}
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+            {data?.enabled ? (
+              <Button variant="secondary" onClick={() => sync.mutate()} loading={sync.isPending} icon={<RefreshCw className="size-4" />}>
+                Sincronizar ahora
+              </Button>
+            ) : null}
+            <Button type="submit" loading={save.isPending}>
+              {save.isSuccess ? "Guardado" : "Guardar"}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+/** Ficha del paciente: entregar o retirar el acceso a la app y comprobar su identidad. */
+export function PatientAppAccess({ patientId }: { patientId: string }) {
+  const trpc = useTRPC();
+  const can = useCan();
+  const allowed = can("portal.invite");
+  const access = useQuery(trpc.portal.access.queryOptions({ patientId }, { enabled: allowed }));
+  const [code, setCode] = useState<{ code: string; expiresAt: Date } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [typed, setTyped] = useState("");
+
+  const refresh = () => queryClient.invalidateQueries();
+  const invite = useMutation(trpc.portal.invite.mutationOptions({ onSuccess: (result) => (setCode({ code: result.code, expiresAt: new Date(result.expiresAt) }), refresh()) }));
+  const revoke = useMutation(trpc.portal.revoke.mutationOptions({ onSuccess: () => (setRevoking(false), refresh()) }));
+  const checkin = useMutation(trpc.portal.checkin.mutationOptions());
+
+  if (!allowed || !access.data?.available) return null;
+  const status = access.data.status;
+  const closeCheck = () => {
+    setChecking(false);
+    setTyped("");
+    checkin.reset();
+  };
+
+  return (
+    <Card>
+      <CardTitle action={<Badge solid={status === "activo"}>{ACCESS_LABELS[status]}</Badge>}>App del paciente</CardTitle>
+      <div className="flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-field text-ink-2">
+          <Smartphone className="size-[18px]" aria-hidden />
+        </span>
+        <p className="text-sm leading-relaxed text-ink-2">
+          {status === "activo"
+            ? "Este paciente ve sus resultados validados y sus citas desde la app, y puede pedir citas."
+            : status === "invitado"
+              ? `Tiene un código de activación pendiente${access.data.codeExpiresAt ? `, válido hasta el ${formatDateTime(new Date(access.data.codeExpiresAt))}` : ""}. Si lo perdió, genera otro.`
+              : status === "codigo_vencido"
+                ? "El código de activación venció sin usarse. Genera uno nuevo."
+                : "Entrégale un código de activación en persona, después de comprobar su documento. Con el código y su documento crea su cuenta en la app."}
+        </p>
+      </div>
+      {invite.isError ? (
+        <div className="mt-4">
+          <Notice>{errorMessage(invite.error)}</Notice>
+        </div>
+      ) : null}
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        {status === "activo" ? (
+          <Button onClick={() => setChecking(true)} icon={<ShieldCheck className="size-4" />}>
+            Comprobar identidad
+          </Button>
+        ) : (
+          <Button onClick={() => invite.mutate({ patientId })} loading={invite.isPending}>
+            {status === "sin_acceso" || status === "revocado" ? "Dar acceso a la app" : "Generar otro código"}
+          </Button>
+        )}
+        {status === "activo" || status === "invitado" ? (
+          <Button variant="secondary" onClick={() => setRevoking(true)}>
+            Retirar acceso
+          </Button>
+        ) : null}
+      </div>
+
+      {code ? (
+        <Modal title="Código de activación" onClose={() => setCode(null)}>
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-ink-2">Díctaselo o muéstraselo al paciente. Se muestra una sola vez y vence el {formatDateTime(code.expiresAt)}.</p>
+            <p className="tabular rounded-[20px] bg-field py-6 text-center text-[34px] font-semibold tracking-[0.12em]">{code.code}</p>
+            <p className="text-sm leading-relaxed text-ink-2">En la app elige “Crear mi cuenta”, escribe su número de documento, este código y una contraseña.</p>
+            <div className="flex justify-end">
+              <Button onClick={() => setCode(null)}>Listo</Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+
+      {checking ? (
+        <Modal title="Comprobar identidad" onClose={closeCheck}>
+          {checkin.isSuccess ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3 rounded-[20px] bg-invert px-4 py-4 text-on-invert">
+                <ShieldCheck className="size-6 shrink-0" aria-hidden />
+                <p className="text-[15px] font-medium">Identidad confirmada: el código viene de la app de este paciente.</p>
+              </div>
+              <div className="flex justify-end">
+                <Button onClick={closeCheck}>Listo</Button>
+              </div>
+            </div>
+          ) : (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                checkin.mutate({ patientId, code: typed });
+              }}
+            >
+              <p className="text-sm leading-relaxed text-ink-2">Pídele que abra “Mi código” en la app y escribe los 6 números que aparecen. Cambian cada 30 segundos.</p>
+              <Input
+                value={typed}
+                onChange={(e) => (checkin.reset(), setTyped(e.target.value.replace(/\D/g, "").slice(0, 6)))}
+                inputMode="numeric"
+                autoComplete="off"
+                autoFocus
+                placeholder="000000"
+                className="tabular text-center text-[26px] tracking-[0.3em]"
+              />
+              {checkin.isError ? <Notice>{errorMessage(checkin.error)}</Notice> : null}
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button variant="secondary" onClick={closeCheck}>
+                  Cancelar
+                </Button>
+                <Button type="submit" loading={checkin.isPending} disabled={typed.length !== 6}>
+                  Comprobar
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      ) : null}
+
+      {revoking ? (
+        <Modal title="Retirar acceso a la app" onClose={() => setRevoking(false)}>
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-ink-2">Su cuenta y sus datos se borran del servicio de la app en la próxima sincronización. Su historia en la clínica no cambia, y se le puede volver a dar acceso.</p>
+            {revoke.isError ? <Notice>{errorMessage(revoke.error)}</Notice> : null}
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={() => setRevoking(false)}>
+                Cancelar
+              </Button>
+              <Button onClick={() => revoke.mutate({ patientId })} loading={revoke.isPending}>
+                Retirar acceso
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+    </Card>
+  );
+}

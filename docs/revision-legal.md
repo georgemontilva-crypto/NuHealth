@@ -59,6 +59,18 @@ sea concreta ("alcanza" o "falta esto").
 - Contrato con cada clínica: responsabilidades, soporte, respaldos (son responsabilidad de la clínica), límites de responsabilidad.
 - Términos de la licencia del programa y política de privacidad.
 
+## 8. App del paciente
+
+Con la app, parte de los datos de salud (nombre, documento, citas y resultados de laboratorio de
+quienes la usan) pasa a estar también en un servidor en internet.
+
+- ¿Qué consentimiento debe dar el paciente para recibir sus resultados por la app, y cómo se guarda?
+- ¿Se pueden alojar esos datos fuera del país? ¿Qué debe decir el contrato con el proveedor del servidor?
+- ¿Un resultado puede mostrarse al paciente antes de que el médico lo revise con él? (Hoy: se publica al validarlo el laboratorio.)
+- Menores y representados: ¿quién puede tener la cuenta?
+- Telemedicina: ¿qué se exige para atender una cita virtual (registro, consentimiento, receta)?
+- Pólizas propias de la clínica: vender una póliza suele ser actividad aseguradora regulada. Confirmar si la clínica puede ofrecerla o si debe ser un plan de servicios prepagados con otro marco.
+
 ## Qué hacer con las respuestas
 
 Cada "falta esto" se convierte en una tarea de desarrollo o en un procedimiento escrito de la clínica.

@@ -85,6 +85,13 @@
       "when": 1796715332367,
       "tag": "0011_segundo_factor",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796732898096,
+      "tag": "0012_app_paciente",
+      "breakpoints": true
     }
   ]
 }

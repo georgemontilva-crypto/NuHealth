@@ -8,3 +8,4 @@ apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/servidor/*
 !apps/desktop/src-tauri/servidor/LEEME.txt
+data-portal/

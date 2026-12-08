@@ -1,0 +1,350 @@
+import { TRPCError } from "@trpc/server";
+import { and, asc, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
+import path from "node:path";
+import {
+  BUSY_APPOINTMENT_STATUSES,
+  DEFAULT_PORTAL_BOOKING,
+  PORTAL_PROTOCOL,
+  appointmentRefPayload,
+  appointmentRequestPayload,
+  normalizeDocument,
+  portalSyncResponse,
+  type PortalAction,
+  type PortalSettingsInput,
+  type PortalSyncRequest,
+} from "@nuhealth/shared";
+import type { Database, Db, Executor } from "../db/client";
+import { appointments, clinic, labOrderItems, labOrders, patients, portalAccess, portalActions, users } from "../db/schema";
+import { assertSlotFree } from "../routers/agenda";
+import { audit } from "./audit";
+import { readSecretFile, writeSecretFile } from "./secrets";
+import { getSetting, setSetting } from "./settings";
+
+/**
+ * Enlace con la app del paciente.
+ *
+ * La clínica llama al servicio de la app (nunca al revés): sube lo que cada paciente con cuenta
+ * puede ver y baja lo que los pacientes pidieron. Solo viajan los datos de quienes tienen la app
+ * activa, y solo lo que el paciente ya puede ver en la clínica (citas y resultados validados).
+ */
+export interface PortalSettings extends Omit<PortalSettingsInput, "key"> {
+  lastSyncAt: string | null;
+  lastError: string | null;
+}
+
+const DEFAULTS: PortalSettings = { enabled: false, url: "", emergencyPhone: "", booking: DEFAULT_PORTAL_BOOKING, lastSyncAt: null, lastError: null };
+/** Quien actúa en la auditoría cuando la acción viene de la app. */
+const APP_USER = "app-del-paciente";
+
+export async function getPortalSettings(exec: Executor): Promise<PortalSettings> {
+  const saved = (await getSetting<Partial<PortalSettings>>(exec, "portal")) ?? {};
+  return { ...DEFAULTS, ...saved, booking: { ...DEFAULT_PORTAL_BOOKING, ...(saved.booking ?? {}) } };
+}
+
+const keyFile = (dataDir: string) => path.join(dataDir, "portal.clave");
+
+/** La clave de enlace se guarda como las demás claves del servidor, no en la base de datos. */
+export function readPortalKey(dataDir: string): string | null {
+  try {
+    return readSecretFile(keyFile(dataDir))?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+export const writePortalKey = (dataDir: string, key: string) => writeSecretFile(keyFile(dataDir), `${key}\n`);
+
+/* ───────────── Horarios que se ofrecen por la app ───────────── */
+
+/** Horarios libres de cada profesional según el horario configurado, sin los ya ocupados. */
+export async function freeSlots(db: Db, booking: PortalSettings["booking"], now = new Date()): Promise<{ doctors: { id: string; name: string; specialty: string }[]; slots: { doctorId: string; startsAt: string; minutes: number }[] }> {
+  const doctors = await db
+    .select({ id: users.id, name: users.fullName, specialty: users.specialty })
+    .from(users)
+    .where(and(eq(users.active, true), eq(users.attends, true)))
+    .orderBy(asc(users.fullName));
+  if (!booking.enabled || doctors.length === 0) return { doctors: [], slots: [] };
+
+  const until = new Date(now.getTime() + (booking.daysAhead + 1) * 86_400_000);
+  const busy = await db
+    .select({ doctorId: appointments.doctorId, startsAt: appointments.startsAt, minutes: appointments.durationMinutes })
+    .from(appointments)
+    .where(and(inArray(appointments.status, [...BUSY_APPOINTMENT_STATUSES]), gte(appointments.startsAt, new Date(now.getTime() - 86_400_000)), lt(appointments.startsAt, until)));
+
+  const [fromH = 8, fromM = 0] = booking.from.split(":").map(Number);
+  const [toH = 16, toM = 0] = booking.to.split(":").map(Number);
+  // No se ofrece nada para las próximas dos horas: la clínica necesita margen para enterarse.
+  const earliest = now.getTime() + 2 * 3_600_000;
+  const slots: { doctorId: string; startsAt: string; minutes: number }[] = [];
+  for (let day = 0; day <= booking.daysAhead; day++) {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + day);
+    if (!booking.days.includes(date.getDay())) continue;
+    const close = new Date(date.getFullYear(), date.getMonth(), date.getDate(), toH, toM).getTime();
+    for (let start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), fromH, fromM).getTime(); start + booking.slotMinutes * 60_000 <= close; start += booking.slotMinutes * 60_000) {
+      if (start < earliest) continue;
+      const end = start + booking.slotMinutes * 60_000;
+      for (const doctor of doctors) {
+        const taken = busy.some((b) => b.doctorId === doctor.id && b.startsAt.getTime() < end && b.startsAt.getTime() + b.minutes * 60_000 > start);
+        if (!taken) slots.push({ doctorId: doctor.id, startsAt: new Date(start).toISOString(), minutes: booking.slotMinutes });
+      }
+    }
+  }
+  return { doctors: doctors.map((d) => ({ id: d.id, name: d.name, specialty: d.specialty ?? "" })), slots };
+}
+
+/* ───────────── Lo que se sube ───────────── */
+
+export async function buildSyncRequest(db: Db, settings: PortalSettings, now = new Date()): Promise<PortalSyncRequest> {
+  const [c] = await db.select().from(clinic).limit(1);
+  const access = await db
+    .select({ access: portalAccess, patient: patients })
+    .from(portalAccess)
+    .innerJoin(patients, eq(patients.id, portalAccess.patientId));
+  const active = access.filter((row) => row.access.status === "activo" && row.patient.active);
+  const ids = active.map((row) => row.patient.id);
+
+  const appts = ids.length
+    ? await db
+        .select({
+          id: appointments.id,
+          patientId: appointments.patientId,
+          startsAt: appointments.startsAt,
+          minutes: appointments.durationMinutes,
+          status: appointments.status,
+          modality: appointments.modality,
+          reason: appointments.reason,
+          doctorName: users.fullName,
+        })
+        .from(appointments)
+        .innerJoin(users, eq(users.id, appointments.doctorId))
+        .where(and(inArray(appointments.patientId, ids), gte(appointments.startsAt, new Date(now.getTime() - 90 * 86_400_000))))
+        .orderBy(desc(appointments.startsAt))
+    : [];
+  // Solo órdenes con resultados validados por el laboratorio.
+  const orders = ids.length
+    ? await db
+        .select({ id: labOrders.id, patientId: labOrders.patientId, number: labOrders.number, resultedAt: labOrders.resultedAt, labNotes: labOrders.labNotes })
+        .from(labOrders)
+        .where(and(inArray(labOrders.patientId, ids), eq(labOrders.status, "lista")))
+        .orderBy(desc(labOrders.resultedAt))
+    : [];
+  const items = orders.length
+    ? await db
+        .select()
+        .from(labOrderItems)
+        .where(inArray(labOrderItems.orderId, orders.map((o) => o.id)))
+        .orderBy(asc(labOrderItems.position))
+    : [];
+  const pending = await db.select().from(portalActions).where(isNull(portalActions.reportedAt));
+  const booking = await freeSlots(db, settings.booking, now);
+
+  return {
+    protocol: PORTAL_PROTOCOL,
+    clinic: { name: c?.name ?? "", phone: c?.phone ?? "", address: c?.address ?? "", emergencyPhone: settings.emergencyPhone || c?.phone || "" },
+    booking: { enabled: settings.booking.enabled, allowVirtual: settings.booking.allowVirtual, ...booking },
+    invites: access
+      .filter((row) => row.access.status === "invitado" && row.access.codeHash && row.access.codeExpiresAt && row.access.codeExpiresAt > now && row.patient.active)
+      .map((row) => ({ patientId: row.patient.id, document: normalizeDocument(row.patient.docType, row.patient.docNumber), codeHash: row.access.codeHash!, expiresAt: row.access.codeExpiresAt!.toISOString() })),
+    patients: active.map(({ access: a, patient: p }) => ({
+      patientId: p.id,
+      firstName: p.firstName,
+      lastName: p.lastName,
+      document: normalizeDocument(p.docType, p.docNumber),
+      recordNumber: p.recordNumber,
+      checkinSecret: a.checkinSecret,
+      appointments: appts
+        .filter((x) => x.patientId === p.id)
+        .slice(0, 60)
+        .map((x) => ({ id: x.id, startsAt: x.startsAt.toISOString(), minutes: x.minutes, doctorName: x.doctorName, status: x.status, modality: x.modality, reason: x.reason ?? "" })),
+      labOrders: orders
+        .filter((o) => o.patientId === p.id && o.resultedAt)
+        .slice(0, 40)
+        .map((o) => ({
+          id: o.id,
+          number: o.number,
+          resultedAt: o.resultedAt!.toISOString(),
+          notes: o.labNotes,
+          items: items.filter((i) => i.orderId === o.id).map((i) => ({ name: i.name, result: i.result, unit: i.unit, reference: i.reference, flag: i.flag })),
+        })),
+    })),
+    revoked: access.filter((row) => row.access.status === "revocado" || !row.patient.active).map((row) => row.patient.id),
+    results: pending.map((a) => ({ actionId: a.id, ok: a.ok, message: a.message })),
+  };
+}
+
+/* ───────────── Lo que se baja: lo que pidió el paciente ───────────── */
+
+const fail = (message: string): never => {
+  throw new TRPCError({ code: "BAD_REQUEST", message });
+};
+
+async function execute(tx: Executor, action: PortalAction, settings: PortalSettings, now: Date): Promise<string> {
+  const [row] = await tx
+    .select({ status: portalAccess.status, recordNumber: patients.recordNumber, active: patients.active })
+    .from(portalAccess)
+    .innerJoin(patients, eq(patients.id, portalAccess.patientId))
+    .where(eq(portalAccess.patientId, action.patientId))
+    .limit(1);
+  if (!row || row.status !== "activo" || !row.active) fail("Tu acceso a la app no está activo. Comunícate con la clínica.");
+  const recordNumber = row!.recordNumber;
+
+  if (action.type === "appointment.request") {
+    const request = appointmentRequestPayload.parse(action.payload);
+    const startsAt = new Date(request.startsAt);
+    if (!settings.booking.enabled) fail("La clínica no está recibiendo citas por la app en este momento.");
+    if (request.modality === "virtual" && !settings.booking.allowVirtual) fail("La clínica no ofrece citas virtuales por la app.");
+    if (startsAt.getTime() < now.getTime() + 30 * 60_000) fail("Ese horario ya pasó o está muy cerca. Elige otro.");
+    // El horario debe ser uno de los que la clínica ofrece: la app no decide por su cuenta.
+    const offered = await freeSlots(tx as Db, settings.booking, new Date(now.getTime() - 2 * 3_600_000));
+    if (!offered.slots.some((s) => s.doctorId === request.doctorId && s.startsAt === startsAt.toISOString() && s.minutes === request.minutes)) {
+      fail("Ese horario ya no está disponible. Elige otro.");
+    }
+    try {
+      await assertSlotFree(tx, request.doctorId, startsAt, request.minutes);
+    } catch {
+      fail("Ese horario acaba de ocuparse. Elige otro.");
+    }
+    const [mine] = await tx
+      .select({ id: appointments.id })
+      .from(appointments)
+      .where(and(eq(appointments.patientId, action.patientId), eq(appointments.startsAt, startsAt), inArray(appointments.status, [...BUSY_APPOINTMENT_STATUSES])))
+      .limit(1);
+    if (mine) fail("Ya tienes una cita a esa hora.");
+    const [created] = await tx
+      .insert(appointments)
+      .values({ patientId: action.patientId, doctorId: request.doctorId, startsAt, durationMinutes: request.minutes, reason: request.reason || null, modality: request.modality, origin: "app" })
+      .returning({ id: appointments.id });
+    await audit(tx, { username: APP_USER, action: "portal.appointment_requested", entity: "appointment", entityId: created!.id, detail: { recordNumber, startsAt: startsAt.toISOString(), modality: request.modality } });
+    return "Tu cita quedó agendada.";
+  }
+
+  const { appointmentId } = appointmentRefPayload.parse(action.payload);
+  const [appointment] = await tx.select().from(appointments).where(and(eq(appointments.id, appointmentId), eq(appointments.patientId, action.patientId))).limit(1);
+  if (!appointment) fail("La cita no existe.");
+  const a = appointment!;
+  if (action.type === "appointment.confirm") {
+    if (a.status === "confirmada") return "La cita ya estaba confirmada.";
+    if (a.status !== "programada") fail("Esa cita ya no se puede confirmar.");
+    await tx.update(appointments).set({ status: "confirmada", updatedAt: now }).where(eq(appointments.id, a.id));
+    await audit(tx, { username: APP_USER, action: "portal.appointment_confirmed", entity: "appointment", entityId: a.id, detail: { recordNumber } });
+    return "Cita confirmada.";
+  }
+  if (a.status === "cancelada") return "La cita ya estaba cancelada.";
+  if (a.status !== "programada" && a.status !== "confirmada") fail("Esa cita ya no se puede cancelar.");
+  if (a.startsAt.getTime() < now.getTime()) fail("Esa cita ya pasó.");
+  await tx.update(appointments).set({ status: "cancelada", updatedAt: now }).where(eq(appointments.id, a.id));
+  await audit(tx, { username: APP_USER, action: "portal.appointment_cancelled", entity: "appointment", entityId: a.id, detail: { recordNumber } });
+  return "Cita cancelada.";
+}
+
+/** Ejecuta lo pedido por los pacientes. Cada petición se atiende una sola vez, aunque llegue repetida. */
+export async function processActions(db: Db, actions: PortalAction[], settings: PortalSettings, now = new Date()): Promise<number> {
+  let done = 0;
+  for (const action of actions) {
+    const [seen] = await db.select({ id: portalActions.id }).from(portalActions).where(eq(portalActions.id, action.id)).limit(1);
+    if (seen) continue;
+    let ok = true;
+    let message: string;
+    try {
+      message = await db.transaction((tx) => execute(tx, action, settings, now));
+    } catch (error) {
+      ok = false;
+      message = error instanceof TRPCError ? error.message : "No se pudo procesar la solicitud. Comunícate con la clínica.";
+      if (!(error instanceof TRPCError)) console.error("App del paciente:", error);
+    }
+    await db.insert(portalActions).values({ id: action.id, patientId: action.patientId, type: action.type, payload: action.payload, ok, message }).onConflictDoNothing();
+    done++;
+  }
+  return done;
+}
+
+/* ───────────── Una ronda de sincronización ───────────── */
+
+export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+export interface SyncOutcome {
+  ok: boolean;
+  error: string | null;
+  patients: number;
+  actions: number;
+  activated: number;
+}
+
+export async function syncOnce(database: Database, dataDir: string, fetchImpl: Fetch = fetch as unknown as Fetch): Promise<SyncOutcome> {
+  const { db } = database;
+  const settings = await getPortalSettings(db);
+  const outcome: SyncOutcome = { ok: false, error: null, patients: 0, actions: 0, activated: 0 };
+  const finish = async (error: string | null) => {
+    outcome.ok = error === null;
+    outcome.error = error;
+    const latest = await getPortalSettings(db);
+    await setSetting(db, "portal", { ...latest, lastError: error, ...(error === null ? { lastSyncAt: new Date().toISOString() } : {}) });
+    return outcome;
+  };
+  const key = readPortalKey(dataDir);
+  if (!settings.enabled || !settings.url || !key) return finish("La app del paciente no está configurada.");
+
+  // Si se atendió algo, se hace otra ronda enseguida para que el paciente vea la respuesta sin esperar.
+  for (let round = 0; round < 2; round++) {
+    const body = await buildSyncRequest(db, settings);
+    outcome.patients = body.patients.length;
+    let response: Awaited<ReturnType<Fetch>>;
+    try {
+      response = await fetchImpl(`${settings.url.replace(/\/+$/, "")}/api/sync`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      return finish("No se pudo conectar con el servicio de la app. Revisa el internet de la clínica y la dirección configurada.");
+    }
+    if (response.status === 401 || response.status === 403) return finish("El servicio de la app rechazó la clave de enlace.");
+    if (!response.ok) return finish(`El servicio de la app respondió con un error (${response.status}).`);
+    const parsed = portalSyncResponse.safeParse(await response.json().catch(() => null));
+    if (!parsed.success) return finish("El servicio de la app respondió algo que no se entiende. Puede ser una versión distinta.");
+
+    // Lo que se envió como respuesta ya llegó: no hace falta repetirlo.
+    if (body.results.length) {
+      await db.update(portalActions).set({ reportedAt: new Date() }).where(inArray(portalActions.id, body.results.map((r) => r.actionId)));
+    }
+    for (const patientId of parsed.data.activated) {
+      await db.transaction(async (tx) => {
+        const [row] = await tx.select().from(portalAccess).where(eq(portalAccess.patientId, patientId)).limit(1);
+        if (!row || row.status !== "invitado") return;
+        await tx.update(portalAccess).set({ status: "activo", activatedAt: new Date(), codeHash: null, codeExpiresAt: null }).where(eq(portalAccess.patientId, patientId));
+        await audit(tx, { username: APP_USER, action: "portal.activated", entity: "patient", entityId: patientId });
+        outcome.activated++;
+      });
+    }
+    const processed = await processActions(db, parsed.data.actions, settings);
+    outcome.actions += processed;
+    if (processed === 0 && parsed.data.activated.length === 0) break;
+  }
+  return finish(null);
+}
+
+/** Sincroniza cada minuto mientras la app esté configurada. Devuelve cómo detenerlo. */
+export function startPortalSync(database: Database, dataDir: string): () => void {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const settings = await getPortalSettings(database.db);
+      if (settings.enabled && settings.url && readPortalKey(dataDir)) {
+        const before = settings.lastError;
+        const result = await syncOnce(database, dataDir);
+        if (result.error && result.error !== before) console.error(`  App del paciente: ${result.error}`);
+        if (!result.error && before) console.log("  App del paciente: conexión restablecida.");
+      }
+    } catch (error) {
+      console.error("App del paciente:", error);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(tick, 60_000);
+  timer.unref();
+  setTimeout(tick, 5_000).unref();
+  return () => clearInterval(timer);
+}
