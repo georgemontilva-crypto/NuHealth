@@ -16,6 +16,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
+  AdmissionStatus,
   AppointmentStatus,
   CashCount,
   CashMovementKind,
@@ -23,7 +24,9 @@ import type {
   ChargeStatus,
   ConsultationStatus,
   Diagnosis,
+  DischargeKind,
   DocType,
+  InpatientNoteKind,
   LabFlag,
   LabOrderStatus,
   PaymentKind,
@@ -264,6 +267,8 @@ export const charges = pgTable(
     voidedBy: uuid("voided_by").references(() => users.id),
     voidedAt: ts("voided_at"),
     voidReason: text("void_reason"),
+    /** Hospitalización a la que corresponde el cobro, si salió de una. */
+    admissionId: uuid("admission_id").references(() => admissions.id),
   },
   (t) => [index("charges_created_idx").on(t.createdAt), index("charges_patient_idx").on(t.patientId, t.createdAt), index("charges_status_idx").on(t.status)],
 );
@@ -505,4 +510,76 @@ export const stockMovements = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("stock_movements_idx").on(t.productId, t.createdAt)],
+);
+
+/* ───────────── Hospitalización ───────────── */
+
+export const beds = pgTable("beds", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  /** Área, piso o habitación. */
+  area: text("area").notNull().default(""),
+  active: boolean("active").notNull().default(true),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/**
+ * Hospitalización de un paciente en una cama. Una cama tiene un solo paciente a la vez y un
+ * paciente una sola hospitalización activa. Tras el egreso, la base rechaza cambiarla.
+ */
+export const admissions = pgTable(
+  "admissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    number: serial("number").notNull().unique(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    bedId: uuid("bed_id")
+      .notNull()
+      .references(() => beds.id),
+    /** Médico tratante. */
+    doctorId: uuid("doctor_id")
+      .notNull()
+      .references(() => users.id),
+    status: text("status").$type<AdmissionStatus>().notNull().default("activa"),
+    reason: text("reason").notNull(),
+    diagnosis: text("diagnosis").notNull().default(""),
+    admittedBy: uuid("admitted_by").references(() => users.id),
+    admittedAt: ts("admitted_at").notNull().defaultNow(),
+    dischargeKind: text("discharge_kind").$type<DischargeKind>(),
+    dischargeSummary: text("discharge_summary"),
+    dischargedBy: uuid("discharged_by").references(() => users.id),
+    dischargedAt: ts("discharged_at"),
+  },
+  (t) => [
+    uniqueIndex("admissions_bed_uq")
+      .on(t.bedId)
+      .where(sql`${t.status} = 'activa'`),
+    uniqueIndex("admissions_patient_uq")
+      .on(t.patientId)
+      .where(sql`${t.status} = 'activa'`),
+    index("admissions_status_idx").on(t.status, t.admittedAt),
+    index("admissions_patient_idx").on(t.patientId, t.admittedAt),
+  ],
+);
+
+/** Evoluciones, indicaciones, notas de enfermería y cambios de cama. Solo se agregan. */
+export const admissionNotes = pgTable(
+  "admission_notes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    admissionId: uuid("admission_id")
+      .notNull()
+      .references(() => admissions.id),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").$type<InpatientNoteKind>().notNull(),
+    text: text("text").notNull(),
+    vitals: jsonb("vitals").$type<Vitals>(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("admission_notes_idx").on(t.admissionId, t.createdAt)],
 );

@@ -4,12 +4,14 @@ import { LogoMark } from "./components/Logo";
 import Shell from "./components/Shell";
 import { useToken, useTRPC } from "./lib/api";
 import { SessionProvider, useCan } from "./lib/session";
+import Admission from "./pages/Admission";
 import Agenda from "./pages/Agenda";
 import Audit from "./pages/Audit";
 import Billing from "./pages/Billing";
 import Connect from "./pages/Connect";
 import Consultation from "./pages/Consultation";
 import Dashboard from "./pages/Dashboard";
+import Inpatient from "./pages/Inpatient";
 import Lab from "./pages/Lab";
 import Pharmacy from "./pages/Pharmacy";
 import Login from "./pages/Login";
@@ -45,6 +47,12 @@ function AppRoutes() {
         {can("billing.view") ? <Route path="caja" element={<Billing />} /> : null}
         {can("lab.view") ? <Route path="laboratorio" element={<Lab />} /> : null}
         {can("pharmacy.view") ? <Route path="farmacia" element={<Pharmacy />} /> : null}
+        {can("inpatient.view") ? (
+          <>
+            <Route path="hospitalizacion" element={<Inpatient />} />
+            <Route path="hospitalizacion/:id" element={<Admission />} />
+          </>
+        ) : null}
         {can("users.manage") ? <Route path="usuarios" element={<Users />} /> : null}
         {can("audit.view") ? <Route path="auditoria" element={<Audit />} /> : null}
         <Route path="ajustes" element={<Settings />} />

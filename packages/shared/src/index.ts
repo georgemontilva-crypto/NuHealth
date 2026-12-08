@@ -53,21 +53,27 @@ export const PERMISSIONS = [
   "pharmacy.view",
   "pharmacy.dispense",
   "pharmacy.manage",
+  "inpatient.view",
+  "inpatient.note",
+  "inpatient.admit",
+  "inpatient.manage",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: PERMISSIONS,
-  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request", "pharmacy.view"],
+  // Hospitalización: el médico ingresa, evoluciona, indica y egresa; enfermería ve el censo y escribe sus notas;
+  // recepción ve qué camas están ocupadas (sin las notas clínicas). Configurar camas es de administración.
+  medico: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "records.edit", "lab.view", "lab.request", "pharmacy.view", "inpatient.view", "inpatient.note", "inpatient.admit"],
   // Enfermería consulta la historia pero no escribe ni firma consultas.
-  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view"],
+  enfermeria: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "records.view", "lab.view", "inpatient.view", "inpatient.note"],
   // Cobrar incluye registrar pagos y actualizar la tasa del día; configurar monedas, precios y anular es de administración.
   // Recepción registra órdenes de laboratorio (pacientes que llegan con una indicación), pero no ve resultados de la historia.
-  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request"],
+  recepcion: ["patients.view", "patients.edit", "agenda.view", "agenda.edit", "billing.view", "billing.charge", "lab.view", "lab.request", "inpatient.view"],
   caja: ["patients.view", "agenda.view", "billing.view", "billing.charge"],
   laboratorio: ["patients.view", "lab.view", "lab.request", "lab.result", "lab.manage"],
   farmacia: ["patients.view", "pharmacy.view", "pharmacy.dispense", "pharmacy.manage"],
-  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view", "pharmacy.view"],
+  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view", "pharmacy.view", "inpatient.view"],
 };
 
 export function can(role: Role, permission: Permission): boolean {
@@ -244,6 +250,79 @@ export const addendumInput = z.object({
   id: z.uuid(),
   text: z.string().trim().min(3, "Escribe la nota").max(4000, "Máximo 4000 caracteres"),
 });
+
+/* ───────────── Hospitalización ───────────── */
+
+export const ADMISSION_STATUSES = ["activa", "egresada"] as const;
+export type AdmissionStatus = (typeof ADMISSION_STATUSES)[number];
+export const ADMISSION_STATUS_LABELS: Record<AdmissionStatus, string> = { activa: "Hospitalizado", egresada: "Egresado" };
+
+export const DISCHARGE_KINDS = ["alta", "traslado", "voluntario", "fallecimiento"] as const;
+export type DischargeKind = (typeof DISCHARGE_KINDS)[number];
+export const DISCHARGE_KIND_LABELS: Record<DischargeKind, string> = {
+  alta: "Alta médica",
+  traslado: "Traslado a otro centro",
+  voluntario: "Egreso contra opinión médica",
+  fallecimiento: "Fallecimiento",
+};
+
+/** "movimiento" lo escribe el sistema al cambiar de cama; las demás las escribe el personal. */
+export const INPATIENT_NOTE_KINDS = ["evolucion", "indicacion", "enfermeria", "movimiento"] as const;
+export type InpatientNoteKind = (typeof INPATIENT_NOTE_KINDS)[number];
+export const INPATIENT_NOTE_KIND_LABELS: Record<InpatientNoteKind, string> = {
+  evolucion: "Evolución médica",
+  indicacion: "Indicaciones",
+  enfermeria: "Nota de enfermería",
+  movimiento: "Cambio de cama",
+};
+/** Notas que solo escribe quien puede ingresar y egresar (el médico). */
+export const MEDICAL_NOTE_KINDS: readonly InpatientNoteKind[] = ["evolucion", "indicacion"];
+
+export const bedInput = z.object({
+  id: z.uuid().optional(),
+  name: z.string().trim().min(1, "Escribe el nombre de la cama").max(40, "Máximo 40 caracteres"),
+  /** Área, piso o habitación: agrupa las camas en el censo. */
+  area: optionalText(60),
+  active: z.boolean().default(true),
+});
+
+export const admissionInput = z.object({
+  patientId: z.uuid("Elige al paciente"),
+  bedId: z.uuid("Elige la cama"),
+  doctorId: z.uuid("Elige al médico tratante"),
+  reason: z.string().trim().min(3, "Escribe el motivo del ingreso").max(500, "Máximo 500 caracteres"),
+  diagnosis: optionalText(300),
+});
+export type AdmissionInput = z.infer<typeof admissionInput>;
+
+export const inpatientNoteInput = z.object({
+  admissionId: z.uuid(),
+  kind: z.enum(["evolucion", "indicacion", "enfermeria"]),
+  text: z.string().trim().min(3, "Escribe la nota").max(6000, "Máximo 6000 caracteres"),
+  /** Signos vitales tomados con la nota, opcionales. */
+  vitals: vitalsSchema.nullable().default(null),
+});
+
+export const moveBedInput = z.object({ admissionId: z.uuid(), bedId: z.uuid("Elige la cama") });
+
+export const dischargeInput = z.object({
+  admissionId: z.uuid(),
+  kind: z.enum(DISCHARGE_KINDS),
+  summary: z.string().trim().min(3, "Escribe el resumen de egreso").max(6000, "Máximo 6000 caracteres"),
+});
+
+export const admissionChargeInput = z.object({
+  admissionId: z.uuid(),
+  items: z
+    .array(z.object({ serviceId: z.uuid(), quantity: z.number().int().min(1, "Mínimo 1").max(999, "Máximo 999") }))
+    .min(1, "Agrega al menos un servicio")
+    .max(30, "Máximo 30 servicios"),
+});
+
+/** Días de estancia: el día del ingreso cuenta como el primero. */
+export function stayDays(admittedAt: Date, until: Date = new Date()): number {
+  return Math.max(1, Math.ceil((until.getTime() - admittedAt.getTime()) / 86_400_000));
+}
 
 /* ───────────── Clínica ───────────── */
 
@@ -435,6 +514,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "backup.downloaded": "Respaldo descargado",
   "backup.restored": "Sistema restaurado desde un respaldo",
   "license.installed": "Licencia instalada",
+  "inpatient.bed_saved": "Cama modificada",
+  "inpatient.admitted": "Paciente hospitalizado",
+  "inpatient.viewed": "Hospitalización abierta",
+  "inpatient.note": "Nota de hospitalización agregada",
+  "inpatient.moved": "Cambio de cama",
+  "inpatient.discharged": "Egreso de hospitalización",
 };
 
-export const APP_VERSION = "0.9.0";
+export const APP_VERSION = "0.10.0";

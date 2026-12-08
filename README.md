@@ -22,7 +22,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Laboratorio: catálogo de exámenes, órdenes desde la ficha o la consulta, carga y validación de resultados, informe en PDF | Funciona |
 | Farmacia e inventario: existencias por lote y vencimiento, entradas, ajustes, avisos de reposición y vencimiento, despacho (primero lo que vence antes) con cobro pendiente en Caja | Funciona |
 | Catálogo CIE-10 en español: al escribir un diagnóstico en la consulta se sugiere por nombre o por código | Funciona |
-| Hospitalización, factura fiscal | Pendiente |
+| Hospitalización: camas por área, censo, ingreso, evoluciones, indicaciones y notas de enfermería con signos vitales, cambio de cama, egreso con resumen y cargos pendientes en Caja | Funciona |
+| Factura fiscal | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |

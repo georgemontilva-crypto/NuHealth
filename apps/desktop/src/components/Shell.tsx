@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarDays, FlaskConical, LayoutGrid, Pill, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
+import { BedDouble, CalendarDays, FlaskConical, LayoutGrid, Pill, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@nuhealth/shared";
@@ -30,6 +30,7 @@ const NAV: NavItem[] = [
   { to: "/caja", label: "Caja", icon: Wallet, permission: "billing.view" },
   { to: "/laboratorio", label: "Laboratorio", icon: FlaskConical, permission: "lab.view", yields: true },
   { to: "/farmacia", label: "Farmacia", icon: Pill, permission: "pharmacy.view", yields: true },
+  { to: "/hospitalizacion", label: "Hospitalización", icon: BedDouble, permission: "inpatient.view", yields: true },
   { to: "/usuarios", label: "Usuarios", icon: UserCog, permission: "users.manage", desktopOnly: true },
   { to: "/auditoria", label: "Auditoría", icon: ShieldCheck, permission: "audit.view", desktopOnly: true },
   { to: "/ajustes", label: "Ajustes", icon: Settings },

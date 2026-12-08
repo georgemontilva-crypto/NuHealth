@@ -30,7 +30,7 @@ const MODULES: { name: string; icon: LucideIcon; stage: string; ready?: boolean 
   { name: "Caja multimoneda", icon: Wallet, stage: "Disponible", ready: true },
   { name: "Laboratorio", icon: FlaskConical, stage: "Disponible", ready: true },
   { name: "Farmacia", icon: Pill, stage: "Disponible", ready: true },
-  { name: "Hospitalización", icon: BedDouble, stage: "Etapa 3" },
+  { name: "Hospitalización", icon: BedDouble, stage: "Disponible", ready: true },
 ];
 
 const WEEKDAYS = ["D", "L", "M", "M", "J", "V", "S"];
