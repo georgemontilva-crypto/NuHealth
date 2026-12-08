@@ -14,6 +14,12 @@ export const config = {
   dataDir: path.resolve(process.env.NUHEALTH_DATA_DIR ?? "data"),
   sessionIdleMinutes: Number(process.env.SESSION_IDLE_MINUTES ?? 30),
   sessionMaxHours: Number(process.env.SESSION_MAX_HOURS ?? 12),
+  /**
+   * Conexión cifrada en la red local. Activa salvo que se defina NUHEALTH_TLS=off (por ejemplo,
+   * cuando otro programa ya pone el HTTPS delante del servidor).
+   */
+  tls: (process.env.NUHEALTH_TLS ?? "").toLowerCase() !== "off",
+  httpsPort: Number(process.env.NUHEALTH_HTTPS_PORT ?? 4443),
   maxFailedLogins: 5,
   lockMinutes: 15,
   /** Clave pública con la que se verifican las licencias. Sin ella el sistema corre en modo desarrollo. */

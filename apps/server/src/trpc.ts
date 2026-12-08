@@ -15,6 +15,16 @@ export interface Context {
   serverId: string;
   user: SessionUser | null;
   sessionId: string | null;
+  /** Conexión cifrada de este servidor, si está activa, y si esta petición llegó cifrada. */
+  connection?: ConnectionInfo;
+}
+
+export interface ConnectionInfo {
+  /** La petición llegó por HTTPS (directo o a través de un proxy que lo pone). */
+  secure: boolean;
+  /** La petición viene de la misma computadora del servidor. */
+  local: boolean;
+  tls: { httpsPort: number; fingerprint: string; hosts: string[]; expiresAt: Date } | null;
 }
 
 export function licenseDeps(ctx: Pick<Context, "config" | "serverId">): LicenseDeps {

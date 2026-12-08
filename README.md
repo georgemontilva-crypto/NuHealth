@@ -28,7 +28,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |
 | App de escritorio (Tauri) | Estructura lista; se compila en GitHub Actions |
-| Instalador con servidor incluido, TLS en la red local, cifrado del volumen de datos | Pendiente |
+| Conexión cifrada en la red local (HTTPS con certificado propio de la clínica) | Funciona |
+| Instalador con servidor incluido, cifrado del volumen de datos | Pendiente |
 
 ## Requisitos
 
@@ -61,7 +62,7 @@ npm start
 
 `npm run build` compila la interfaz y el servidor en un solo paso.
 
-Abre <http://localhost:4400>. Desde otra computadora o un teléfono en la misma red, usa la dirección "En la red" que muestra PowerShell al arrancar.
+Abre <http://localhost:4400>. Desde otra computadora o un teléfono en la misma red, usa la dirección "En la red" que muestra PowerShell al arrancar (empieza por `https://`); la primera vez hay que instalar el certificado de la clínica en ese equipo, como explica la sección **Conexión segura**.
 
 ### Pruebas y verificación
 
@@ -85,6 +86,17 @@ packages/
 - Las migraciones están en `apps/server/drizzle` y se aplican solas al arrancar el servidor.
 - Para usar un PostgreSQL instalado, copia `apps/server/.env.example` como `apps/server/.env` y define `DATABASE_URL`.
 - Después de cambiar `apps/server/src/db/schema.ts`, genera la migración con `npm run db:generate -w @nuhealth/server`.
+
+## Conexión segura
+
+Todo lo que viaja por la red de la clínica va cifrado. Como una clínica sin internet no puede pedir un certificado público, cada instalación crea al arrancar su propia autoridad certificadora y con ella firma el certificado del servidor.
+
+- En la computadora del servidor se sigue entrando por `http://localhost:4400`.
+- Desde cualquier otro equipo se entra por `https://<dirección>:4443`. Lo que llegue sin cifrar desde la red no se atiende: se redirige a la dirección segura.
+- En cada computadora o teléfono se instala **una sola vez** el certificado de la clínica. Las instrucciones y la descarga están en `http://<dirección>:4400/certificado`, y también en **Ajustes → Conexión segura → Preparar otro equipo**. La huella que muestra esa página debe coincidir con la de Ajustes.
+- El certificado del servidor se renueva solo antes de vencer y cuando cambia la dirección del equipo. La autoridad dura diez años y no cambia sola, para no tener que reinstalarla.
+- Las claves están en `<carpeta de datos>/tls`. Si se borra esa carpeta se crea una autoridad nueva y hay que volver a instalar el certificado en todos los equipos.
+- Variables: `NUHEALTH_HTTPS_PORT` cambia el puerto seguro; `NUHEALTH_TLS=off` apaga el cifrado (solo cuando otro programa ya pone HTTPS delante, como en Railway, donde además se detecta solo).
 
 ## Catálogo CIE-10
 
@@ -183,6 +195,6 @@ npm run tauri -- dev
 
 ## Seguridad: lo que ya está y lo que falta
 
-Ya está: contraseñas con Argon2id, sesiones con token que solo se guarda como hash, bloqueo por intentos fallidos, permisos por rol en cada operación del servidor, auditoría inmutable, respaldos cifrados y licencias firmadas con Ed25519.
+Ya está: contraseñas con Argon2id, sesiones con token que solo se guarda como hash, bloqueo por intentos fallidos, permisos por rol en cada operación del servidor, auditoría inmutable, conexión cifrada en la red local, respaldos cifrados y licencias firmadas con Ed25519.
 
-Falta antes de usarlo con pacientes reales: cifrado de la conexión en la red local (TLS), cifrado del volumen de datos, proteger con Windows (DPAPI) la clave de respaldo que guarda el servidor, y revisión legal.
+Falta antes de usarlo con pacientes reales: cifrado del volumen de datos, proteger con Windows (DPAPI) la clave de respaldo que guarda el servidor, y revisión legal.

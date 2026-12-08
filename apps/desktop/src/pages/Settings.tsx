@@ -6,6 +6,7 @@ import { useNav } from "../components/Shell";
 import { Link } from "react-router";
 import { COUNTRIES, ROLE_LABELS, changePasswordInput, clinicInput, country as countryInfo, type CountryCode } from "@nuhealth/shared";
 import BackupsCard from "../components/BackupsCard";
+import ConnectionCard from "../components/ConnectionCard";
 import LicenseCard from "../components/LicenseCard";
 import PasswordInput from "../components/PasswordInput";
 import { Avatar, Badge, Button, Card, CardTitle, Field, Input, Notice, PageHeader, Segmented } from "../components/ui";
@@ -247,6 +248,7 @@ export default function Settings() {
         <div className="grid gap-4 lg:col-span-7">
           <ClinicCard />
           <PasswordCard />
+          {can("clinic.manage") ? <ConnectionCard /> : null}
           {can("backups.manage") ? <BackupsCard /> : null}
         </div>
       </div>

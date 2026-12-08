@@ -5,7 +5,7 @@ import { clinic, users } from "../db/schema";
 import { audit } from "../lib/audit";
 import { hashPassword } from "../lib/security";
 import { createSession } from "../lib/sessions";
-import { publicProcedure, router } from "../trpc";
+import { authedProcedure, publicProcedure, router } from "../trpc";
 
 export const systemRouter = router({
   /** Estado general: si ya existe un administrador y cómo se llama la clínica. */
@@ -17,6 +17,16 @@ export const systemRouter = router({
       clinicName: c?.name ?? null,
       version: APP_VERSION,
       engine: ctx.engine,
+    };
+  }),
+
+  /** Cómo está protegida la conexión: si esta sesión viaja cifrada y por qué direcciones se entra seguro. */
+  connection: authedProcedure.query(({ ctx }) => {
+    const c = ctx.connection;
+    return {
+      secure: c?.secure ?? false,
+      local: c?.local ?? false,
+      tls: c?.tls ?? null,
     };
   }),
 

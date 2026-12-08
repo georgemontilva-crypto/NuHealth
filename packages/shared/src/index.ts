@@ -522,4 +522,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.discharged": "Egreso de hospitalización",
 };
 
-export const APP_VERSION = "0.10.0";
+export const APP_VERSION = "0.11.0";

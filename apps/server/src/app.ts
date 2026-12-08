@@ -7,6 +7,8 @@ import type { Database } from "./db/client";
 import { auditNow } from "./lib/audit";
 import { BackupError, backupPath, effectiveBackupDir, getBackupSettings, restoreBackup } from "./lib/backup";
 import { resolveSession } from "./lib/sessions";
+import type { TlsMaterial } from "./lib/tls";
+import { certificatePage } from "./lib/tlsPage";
 import { findUiDir } from "./paths";
 import { appRouter } from "./router";
 import type { Context } from "./trpc";
@@ -17,16 +19,49 @@ function bearerToken(header: string | undefined): string | null {
   return scheme?.toLowerCase() === "bearer" && token ? token : null;
 }
 
-export function createApp(database: Database, config: Config, serverId: string): Express {
+/** La petición viene de la misma computadora del servidor. */
+export function isLoopback(address: string | undefined): boolean {
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+export function createApp(database: Database, config: Config, serverId: string, tls: TlsMaterial | null = null): Express {
   const app = express();
   app.disable("x-powered-by");
+
+  /* El certificado de la clínica y cómo instalarlo. Es público: sin él no se puede entrar por la conexión cifrada. */
+  if (tls) {
+    app.get("/certificado", (_req, res) => {
+      res.type("html").send(certificatePage(tls.fingerprint));
+    });
+    app.get("/certificado/nuhealth-clinica.crt", (_req, res) => {
+      res.setHeader("Content-Type", "application/x-x509-ca-cert");
+      res.setHeader("Content-Disposition", 'attachment; filename="nuhealth-clinica.crt"');
+      res.send(tls.caPem);
+    });
+
+    /*
+      Desde otro equipo de la red solo se entra cifrado: lo que llegue sin cifrar se manda a la
+      dirección segura y nunca se atiende (así ni la contraseña ni la historia viajan en claro).
+      Quedan fuera la propia computadora del servidor y las peticiones que ya vienen de un proxy con HTTPS.
+    */
+    app.use((req, res, next) => {
+      if (req.secure || isLoopback(req.socket.remoteAddress) || req.headers["x-forwarded-proto"]) return next();
+      const host = req.hostname.includes(":") ? `[${req.hostname}]` : req.hostname;
+      const target = `https://${host}:${config.httpsPort}${req.originalUrl}`;
+      if (req.method === "GET" || req.method === "HEAD") {
+        res.redirect(307, target);
+      } else {
+        res.status(403).json({ error: `Usa la conexión segura: https://${host}:${config.httpsPort}` });
+      }
+    });
+  }
 
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Frame-Options", "DENY");
     // Detrás de un proxy con HTTPS (por ejemplo en la nube), el navegador debe usar siempre HTTPS.
-    if (req.headers["x-forwarded-proto"] === "https") {
+    if (req.secure || req.headers["x-forwarded-proto"] === "https") {
       res.setHeader("Strict-Transport-Security", "max-age=15552000");
     }
     next();
@@ -100,6 +135,11 @@ export function createApp(database: Database, config: Config, serverId: string):
           serverId,
           user: session?.user ?? null,
           sessionId: session?.sessionId ?? null,
+          connection: {
+            secure: req.secure || req.headers["x-forwarded-proto"] === "https",
+            local: isLoopback(req.socket.remoteAddress) && !req.headers["x-forwarded-for"],
+            tls: tls ? { httpsPort: config.httpsPort, fingerprint: tls.fingerprint, hosts: tls.hosts, expiresAt: tls.expiresAt } : null,
+          },
         };
       },
     }),
