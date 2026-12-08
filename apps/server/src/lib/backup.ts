@@ -8,6 +8,7 @@ import { APP_VERSION } from "@nuhealth/shared";
 import type { Database, Db } from "../db/client";
 import { clinic, users } from "../db/schema";
 import { audit, type AuditEntry } from "./audit";
+import { readSecretFile, writeSecretFile } from "./secrets";
 import { getSetting, setSetting } from "./settings";
 
 /*
@@ -67,8 +68,10 @@ function generateRecoveryKeyFrom(input: string): string {
 /** Clave guardada en el servidor para los respaldos automáticos, o null si no se han activado. */
 export function readBackupKey(dataDir: string): string | null {
   try {
-    return fs.readFileSync(keyFile(dataDir), "utf8").trim() || null;
-  } catch {
+    return readSecretFile(keyFile(dataDir))?.trim() || null;
+  } catch (error) {
+    // Protegida por otra computadora (carpeta de datos copiada): aquí no se puede abrir.
+    console.error("No se pudo leer la clave de respaldo:", error instanceof Error ? error.message : error);
     return null;
   }
 }
@@ -78,8 +81,7 @@ export function ensureBackupKey(dataDir: string): { key: string; created: boolea
   const existing = readBackupKey(dataDir);
   if (existing) return { key: existing, created: false };
   const key = generateRecoveryKey();
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(keyFile(dataDir), `${key}\n`, { mode: 0o600 });
+  writeSecretFile(keyFile(dataDir), `${key}\n`);
   return { key, created: true };
 }
 
@@ -319,8 +321,7 @@ export async function restoreBackup(
 
   // La misma clave de recuperación sigue protegiendo los respaldos de este equipo.
   if (dataDir && !readBackupKey(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(keyFile(dataDir), `${generateRecoveryKeyFrom(recoveryKey)}\n`, { mode: 0o600 });
+    writeSecretFile(keyFile(dataDir), `${generateRecoveryKeyFrom(recoveryKey)}\n`);
   }
   return backup.header;
 }

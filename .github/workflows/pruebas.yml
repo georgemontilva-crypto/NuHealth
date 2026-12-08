@@ -1,0 +1,41 @@
+name: Pruebas
+
+# Corre la verificación de tipos y todas las pruebas en Linux y en Windows.
+# Windows importa: es donde se instala el servidor de una clínica y donde se prueba de verdad
+# la protección de claves (DPAPI).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/**"
+      - "packages/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/pruebas.yml"
+
+jobs:
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Verificar tipos
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run typecheck
+
+      - name: Pruebas
+        run: npm test

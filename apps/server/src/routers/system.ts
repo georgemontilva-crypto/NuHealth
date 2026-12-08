@@ -3,9 +3,11 @@ import { count, sql } from "drizzle-orm";
 import { APP_VERSION, setupInput } from "@nuhealth/shared";
 import { clinic, users } from "../db/schema";
 import { audit } from "../lib/audit";
+import { cachedDiskProtection } from "../lib/disk";
+import { secretsProtection } from "../lib/secrets";
 import { hashPassword } from "../lib/security";
 import { createSession } from "../lib/sessions";
-import { authedProcedure, publicProcedure, router } from "../trpc";
+import { authedProcedure, publicProcedure, router, withPermission } from "../trpc";
 
 export const systemRouter = router({
   /** Estado general: si ya existe un administrador y cómo se llama la clínica. */
@@ -29,6 +31,14 @@ export const systemRouter = router({
       tls: c?.tls ?? null,
     };
   }),
+
+  /** Protección de los datos guardados en este equipo: cifrado del disco y cómo se guardan las claves. */
+  protection: withPermission("clinic.manage").query(async ({ ctx }) => ({
+    disk: await cachedDiskProtection(ctx.config.dataDir),
+    /** "windows": protegidas por el sistema; "archivo": un archivo que solo lee la cuenta del servidor. */
+    secrets: secretsProtection(),
+    platform: process.platform,
+  })),
 
   /** Configuración inicial: crea la clínica y el primer administrador. Solo funciona una vez. */
   setup: publicProcedure.input(setupInput).mutation(async ({ ctx, input }) => {

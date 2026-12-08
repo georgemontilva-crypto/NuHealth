@@ -9,6 +9,7 @@ import BackupsCard from "../components/BackupsCard";
 import ConnectionCard from "../components/ConnectionCard";
 import LicenseCard from "../components/LicenseCard";
 import PasswordInput from "../components/PasswordInput";
+import ProtectionCard from "../components/ProtectionCard";
 import { Avatar, Badge, Button, Card, CardTitle, Field, Input, Notice, PageHeader, Segmented } from "../components/ui";
 import { endSession, errorMessage, getServerUrl, queryClient, useTRPC } from "../lib/api";
 import { initials } from "../lib/format";
@@ -248,7 +249,12 @@ export default function Settings() {
         <div className="grid gap-4 lg:col-span-7">
           <ClinicCard />
           <PasswordCard />
-          {can("clinic.manage") ? <ConnectionCard /> : null}
+          {can("clinic.manage") ? (
+            <>
+              <ConnectionCard />
+              <ProtectionCard />
+            </>
+          ) : null}
           {can("backups.manage") ? <BackupsCard /> : null}
         </div>
       </div>

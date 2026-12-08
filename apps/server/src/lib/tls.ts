@@ -1,10 +1,11 @@
 import "reflect-metadata";
 import { X509Certificate, createHash, randomBytes, webcrypto } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import * as x509 from "@peculiar/x509";
+import { readSecretFile, writeSecretFile } from "./secrets";
 
 /**
  * Conexión cifrada en la red local.
@@ -71,12 +72,12 @@ async function importKey(pem: string): Promise<webcrypto.CryptoKey> {
   return webcrypto.subtle.importKey("pkcs8", der, ALGORITHM, true, ["sign"]);
 }
 
-function writeSecret(file: string, content: string) {
-  writeFileSync(file, content, { mode: 0o600 });
+/** Clave privada guardada, o null si falta o si la protegió otra computadora (carpeta de datos copiada). */
+function readKey(file: string): string | null {
   try {
-    chmodSync(file, 0o600);
+    return readSecretFile(file);
   } catch {
-    // En Windows los permisos de archivo no se manejan así.
+    return null;
   }
 }
 
@@ -163,15 +164,15 @@ export async function ensureTls(dataDir: string, hosts: TlsHosts = localHosts(),
   mkdirSync(dir, { recursive: true });
   const file = (name: string) => path.join(dir, name);
 
-  if (!existsSync(file("autoridad.pem")) || !existsSync(file("autoridad.clave.pem"))) {
+  if (!existsSync(file("autoridad.pem")) || !readKey(file("autoridad.clave.pem"))) {
     const authority = await createAuthority(label, now);
-    writeSecret(file("autoridad.clave.pem"), authority.keyPem);
+    writeSecretFile(file("autoridad.clave.pem"), authority.keyPem);
     writeFileSync(file("autoridad.pem"), authority.certPem);
   }
   const caPem = readFileSync(file("autoridad.pem"), "utf8");
 
   const wanted = [...hosts.names, ...hosts.ips].map(normalizeHost).sort();
-  let reissue = !existsSync(file("servidor.pem")) || !existsSync(file("servidor.clave.pem"));
+  let reissue = !existsSync(file("servidor.pem")) || !readKey(file("servidor.clave.pem"));
   if (!reissue) {
     try {
       const current = readFileSync(file("servidor.pem"), "utf8");
@@ -186,8 +187,8 @@ export async function ensureTls(dataDir: string, hosts: TlsHosts = localHosts(),
     }
   }
   if (reissue) {
-    const server = await issueServer(caPem, readFileSync(file("autoridad.clave.pem"), "utf8"), hosts, now);
-    writeSecret(file("servidor.clave.pem"), server.keyPem);
+    const server = await issueServer(caPem, readKey(file("autoridad.clave.pem"))!, hosts, now);
+    writeSecretFile(file("servidor.clave.pem"), server.keyPem);
     writeFileSync(file("servidor.pem"), server.certPem);
   }
 
@@ -195,7 +196,7 @@ export async function ensureTls(dataDir: string, hosts: TlsHosts = localHosts(),
   return {
     caPem,
     certPem: certPem + caPem,
-    keyPem: readFileSync(file("servidor.clave.pem"), "utf8"),
+    keyPem: readKey(file("servidor.clave.pem"))!,
     fingerprint: fingerprintOf(caPem),
     hosts: certificateHosts(certPem),
     expiresAt: new Date(new X509Certificate(certPem).validTo),

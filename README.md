@@ -29,7 +29,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |
 | App de escritorio (Tauri) | Estructura lista; se compila en GitHub Actions |
 | Conexión cifrada en la red local (HTTPS con certificado propio de la clínica) | Funciona |
-| Instalador con servidor incluido, cifrado del volumen de datos | Pendiente |
+| Datos en el equipo: aviso si el disco del servidor no está cifrado (BitLocker o FileVault) y claves protegidas por Windows (DPAPI) | Funciona |
+| Instalador con servidor incluido | Pendiente |
 
 ## Requisitos
 
@@ -97,6 +98,15 @@ Todo lo que viaja por la red de la clínica va cifrado. Como una clínica sin in
 - El certificado del servidor se renueva solo antes de vencer y cuando cambia la dirección del equipo. La autoridad dura diez años y no cambia sola, para no tener que reinstalarla.
 - Las claves están en `<carpeta de datos>/tls`. Si se borra esa carpeta se crea una autoridad nueva y hay que volver a instalar el certificado en todos los equipos.
 - Variables: `NUHEALTH_HTTPS_PORT` cambia el puerto seguro; `NUHEALTH_TLS=off` apaga el cifrado (solo cuando otro programa ya pone HTTPS delante, como en Railway, donde además se detecta solo).
+
+## Datos guardados en el equipo
+
+NuHealth no cifra la base de datos por su cuenta: usa el cifrado de disco del sistema operativo, que protege todo el equipo si se lo roban.
+
+- **Ajustes → Datos en este equipo** muestra si el disco donde están los datos está cifrado (BitLocker en Windows, FileVault en Mac) y avisa con los pasos para activarlo cuando no lo está. En Linux no se comprueba.
+- En Windows, la clave de los respaldos y las claves de la conexión cifrada se guardan protegidas por el sistema (DPAPI, ámbito del equipo): la carpeta de datos copiada a otra computadora no las puede abrir. Las instalaciones anteriores se protegen solas al arrancar.
+- Por eso, para mudar el servidor a otra computadora no se copia la carpeta de datos: se restaura un respaldo con la clave de recuperación.
+- La protección de Windows no reemplaza a BitLocker: con el disco sin cifrar, quien se lleve la computadora entera puede recuperar las claves.
 
 ## Catálogo CIE-10
 
@@ -197,4 +207,4 @@ npm run tauri -- dev
 
 Ya está: contraseñas con Argon2id, sesiones con token que solo se guarda como hash, bloqueo por intentos fallidos, permisos por rol en cada operación del servidor, auditoría inmutable, conexión cifrada en la red local, respaldos cifrados y licencias firmadas con Ed25519.
 
-Falta antes de usarlo con pacientes reales: cifrado del volumen de datos, proteger con Windows (DPAPI) la clave de respaldo que guarda el servidor, y revisión legal.
+Falta antes de usarlo con pacientes reales: el instalador con el servidor como servicio de Windows, activar BitLocker en el equipo del servidor, y revisión legal.
