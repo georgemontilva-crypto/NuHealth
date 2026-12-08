@@ -33,6 +33,7 @@ El servicio es `apps/portal` y sirve también la app web (`apps/paciente`). Nece
 | `DATABASE_URL` | PostgreSQL del servicio. **Obligatoria en producción**: sin ella usa una base embebida que se pierde al redesplegar. |
 | `PORTAL_SYNC_KEY` | Clave de enlace, de al menos 24 caracteres al azar. Es la misma que se escribe en NuHealth. |
 | `PORT` | Puerto (lo pone la plataforma). |
+| `PORTAL_ICE_SERVERS` | Opcional. Servidores para las videollamadas, en JSON. Ver «Videollamadas». |
 
 En Railway (o similar): un servicio nuevo desde este repositorio más una base PostgreSQL.
 
@@ -96,20 +97,41 @@ Una respuesta registrada no se puede borrar ni cambiar. Si la clínica anula el 
 antes de la respuesta, la solicitud desaparece de la app y una firma tardía no vale. Mientras el
 paciente no responda, la solicitud se puede retirar.
 
+### 6. Videollamadas
+
+Una cita marcada como **virtual** tiene su sala. Abre 15 minutos antes y cierra una hora después.
+
+- El paciente entra desde la cita, en su app.
+- El profesional entra desde la cita en la Agenda, con «Entrar a la videollamada». Se abre en el
+  navegador del equipo. Ese enlace lleva una clave propia de la cita: no se comparte.
+- El video y el audio van directo de un equipo al otro, cifrados por el navegador. No pasan por la
+  clínica ni se graban. La consulta se registra, como siempre, en NuHealth.
+
+**Servidor de relevo (TURN).** Para encontrarse, los dos equipos usan por defecto un servidor
+público de Google que solo les dice su dirección. En muchas redes móviles y de empresas eso no
+basta y la llamada no conecta: hace falta un servidor de relevo. Se contrata (Twilio, Metered,
+Cloudflare) o se instala uno propio (coturn) y se configura así:
+
+```
+PORTAL_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:turn.miclinica.com:3478","username":"usuario","credential":"clave"}]
+```
+
+Sin relevo, cuente con que una parte de las llamadas no conectará; la app lo avisa y sugiere cambiar
+de red o seguir por teléfono. El servicio debe correr en **una sola instancia**: las salas viven en
+memoria.
+
 ## Qué incluye y qué falta
 
 Incluye: cuenta del paciente, resultados validados, citas (pedir, confirmar, cancelar; presencial o
-virtual), código de identidad, botón de llamada de emergencia, firma de consentimientos y
-aprobación de cobros.
+virtual), videollamada, código de identidad, botón de llamada de emergencia, firma de
+consentimientos y aprobación de cobros.
 
 Pendiente, en este orden:
 
-1. Videollamada para las citas virtuales (hoy la cita queda marcada como virtual y la clínica
-   contacta al paciente).
-2. Solicitud de ambulancia con ubicación. El botón actual **llama por teléfono**, que es lo que debe
+1. Solicitud de ambulancia con ubicación. El botón actual **llama por teléfono**, que es lo que debe
    seguir funcionando siempre: una solicitud por internet no puede ser la única vía en una emergencia.
-3. Pólizas de la clínica (opcional): contratarlas y agendar por póliza.
-4. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
+2. Pólizas de la clínica (opcional): contratarlas y agendar por póliza.
+3. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
 
 ## Antes de usarla con pacientes reales
 

@@ -46,6 +46,20 @@ export const portalAppointment = z.object({
   reason: z.string().max(300).default(""),
 });
 
+/** Sala de videollamada de una cita virtual. Solo entran el paciente de la cita y quien tenga la clave. */
+export const portalRoom = z.object({
+  appointmentId: id,
+  patientId: id,
+  /** Hash SHA-256 de la clave del profesional; la clave en claro no sale de la clínica. */
+  keyHash: z.string().length(64),
+  doctorName: z.string().max(200),
+  startsAt: iso,
+  /** La sala abre un rato antes de la cita y cierra un rato después. */
+  opensAt: iso,
+  closesAt: iso,
+});
+export type PortalRoom = z.infer<typeof portalRoom>;
+
 export const portalLabOrder = z.object({
   id,
   number: z.number().int(),
@@ -160,6 +174,7 @@ export const portalSyncRequest = z.object({
   patients: z.array(portalPatient).max(5000),
   /** Pacientes a los que la clínica les quitó el acceso: su cuenta deja de funcionar. */
   revoked: z.array(id).max(5000),
+  rooms: z.array(portalRoom).max(5000).default([]),
   results: z.array(portalActionResult).max(5000),
 });
 export type PortalSyncRequest = z.infer<typeof portalSyncRequest>;

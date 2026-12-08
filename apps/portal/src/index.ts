@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPortal } from "./app";
+import { parseIceServers } from "./call";
 import { openStore } from "./db";
 
 try {
@@ -21,11 +22,13 @@ if (syncKey && syncKey.length < 24) {
 
 const store = await openStore({ databaseUrl: process.env.DATABASE_URL, dataDir: path.resolve(process.env.PORTAL_DATA_DIR ?? "data-portal") });
 const port = Number(process.env.PORT ?? 4500);
-const app = createPortal(store, { syncKey: syncKey || null, uiDir, sessionDays: 30 });
+const iceServers = parseIceServers(process.env.PORTAL_ICE_SERVERS);
+const app = createPortal(store, { syncKey: syncKey || null, uiDir, sessionDays: 30, iceServers });
 const server = app.listen(port, "0.0.0.0", () => {
   console.log(`\nApp del paciente · servicio en el puerto ${port}`);
   console.log(`  Base de datos: ${process.env.DATABASE_URL ? "PostgreSQL" : "embebida (solo para desarrollo)"}`);
   console.log(syncKey ? "  Clave de enlace configurada." : "  FALTA la clave de enlace (PORTAL_SYNC_KEY): la clínica no podrá sincronizar.");
+  console.log(iceServers.some((s) => [s.urls].flat().some((u) => u.startsWith("turn"))) ? "  Videollamadas: con servidor de relevo (TURN)." : "  Videollamadas: sin servidor de relevo (TURN); en algunas redes móviles no conectarán.");
   if (!uiDir) console.log("  La app web no está compilada: ejecuta `npm run build -w @nuhealth/portal`.");
 });
 

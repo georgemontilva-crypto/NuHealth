@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { CalendarDays, ChevronLeft, ChevronRight, Phone, Plus, Stethoscope, UserRound } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Phone, Plus, Stethoscope, UserRound, Video } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
@@ -192,6 +192,38 @@ function AppointmentForm({
 
 /* ───────────── Detalle de cita ───────────── */
 
+/** Cita virtual: abre la videollamada en el navegador del equipo, donde la cámara funciona mejor. */
+function VideoCall({ appointmentId }: { appointmentId: string }) {
+  const trpc = useTRPC();
+  const [copied, setCopied] = useState(false);
+  const link = useMutation(trpc.portal.videoLink.mutationOptions());
+  const enter = () =>
+    link.mutate(
+      { appointmentId },
+      {
+        onSuccess: ({ url }) => {
+          if (!window.open(url, "_blank", "noopener")) void navigator.clipboard?.writeText(url).then(() => setCopied(true));
+        },
+      },
+    );
+  const copy = () => link.mutate({ appointmentId }, { onSuccess: ({ url }) => void navigator.clipboard?.writeText(url).then(() => setCopied(true)) });
+  return (
+    <div className="space-y-3 rounded-2xl bg-field px-4 py-4">
+      <p className="text-sm leading-relaxed text-ink-2">La sala abre 15 minutos antes de la cita. El paciente entra desde su app; tú, desde este botón. No se graba.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={enter} loading={link.isPending} icon={<Video className="size-4" />}>
+          Entrar a la videollamada
+        </Button>
+        <Button size="sm" variant="secondary" onClick={copy} disabled={link.isPending}>
+          {copied ? "Enlace copiado" : "Copiar mi enlace"}
+        </Button>
+      </div>
+      {copied ? <p className="text-[13px] leading-relaxed text-ink-3">Ábrelo en un navegador con cámara. Es solo para ti: no se lo envíes al paciente.</p> : null}
+      {link.isError ? <Notice>{errorMessage(link.error)}</Notice> : null}
+    </div>
+  );
+}
+
 function AppointmentDetail({ appointment, onClose, onEdit }: { appointment: Appointment; onClose: () => void; onEdit: () => void }) {
   const trpc = useTRPC();
   const can = useCan();
@@ -252,6 +284,7 @@ function AppointmentDetail({ appointment, onClose, onEdit }: { appointment: Appo
               {appointment.origin === "app" ? <Badge>Pedida por la app</Badge> : null}
             </div>
           ) : null}
+          {appointment.modality === "virtual" && open ? <VideoCall appointmentId={appointment.id} /> : null}
           {appointment.reason ? <p className="rounded-2xl bg-field px-4 py-3">{appointment.reason}</p> : null}
           {appointment.notes ? <p className="whitespace-pre-wrap text-sm text-ink-2">{appointment.notes}</p> : null}
         </dl>

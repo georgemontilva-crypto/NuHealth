@@ -1,6 +1,7 @@
 import { CalendarPlus, ChevronRight, FileSignature, MapPin, Phone, Video } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { type Appointment, type LabOrder, type Me, type PatientRequest, api } from "./api";
+import { CallEntry } from "./call";
 import { STEP_SECONDS, identityCode } from "./totp";
 import { Badge, Button, Card, Empty, Field, Input, Notice, Sheet, cn, fmt } from "./ui";
 
@@ -322,7 +323,7 @@ function Booking({ me, act, onClose }: { me: Me; act: Act; onClose: () => void }
   );
 }
 
-export function Appointments({ me, patient, act }: { me: Me; patient: Patient; act: Act }) {
+export function Appointments({ me, patient, act, token }: { me: Me; patient: Patient; act: Act; token: string }) {
   const [booking, setBooking] = useState(false);
   const [open, setOpen] = useState<Appointment | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -409,7 +410,11 @@ export function Appointments({ me, patient, act }: { me: Me; patient: Patient; a
       {open ? (
         <Sheet title="Tu cita" onClose={() => setOpen(null)}>
           <AppointmentLine a={open} />
-          {open.modality === "virtual" ? <p className="mt-4 rounded-2xl bg-field px-4 py-3 text-sm leading-relaxed">Es una cita virtual. La clínica te contactará a la hora indicada con la forma de conectarte.</p> : null}
+          {open.modality === "virtual" ? (
+            <div className="mt-4 rounded-2xl bg-field px-4 py-4">
+              <CallEntry id={open.id} auth={{ token }} compact />
+            </div>
+          ) : null}
           {inFlight(open.id) ? (
             <p className="mt-4 text-sm leading-relaxed text-ink-2">Ya enviaste un cambio para esta cita. La clínica lo procesa en uno o dos minutos.</p>
           ) : (

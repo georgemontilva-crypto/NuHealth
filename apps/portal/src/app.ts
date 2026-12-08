@@ -18,6 +18,7 @@ import {
   portalSyncRequest,
   type PortalSyncResponse,
 } from "@nuhealth/shared";
+import { type IceServer, mountCalls } from "./call";
 import type { Sql, Store } from "./db";
 
 export interface PortalConfig {
@@ -26,6 +27,8 @@ export interface PortalConfig {
   /** Carpeta con la app web compilada. */
   uiDir: string | null;
   sessionDays: number;
+  /** Servidores con los que los dos teléfonos se encuentran para la videollamada (STUN y TURN). */
+  iceServers?: IceServer[];
 }
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -84,8 +87,9 @@ export function createPortal(store: Store, config: PortalConfig): Express {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
-    res.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
     next();
   });
   app.get("/health", (_req, res) => {
@@ -119,6 +123,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
       const response = await store.tx<PortalSyncResponse>(async (sql) => {
         await setMeta(sql, "clinic", body.clinic);
         await setMeta(sql, "booking", body.booking);
+        await setMeta(sql, "rooms", body.rooms);
         await setMeta(sql, "synced", { at: new Date().toISOString() });
 
         // Acceso retirado por la clínica: la cuenta y todo lo suyo desaparecen de aquí.
@@ -339,6 +344,14 @@ export function createPortal(store: Store, config: PortalConfig): Express {
       res.json({ ok: true });
     }),
   );
+
+  mountCalls(app, {
+    store,
+    iceServers: config.iceServers ?? [{ urls: "stun:stun.l.google.com:19302" }],
+    patientOf,
+    blocked: (req) => byAddress.blocked(req.ip ?? ""),
+    failed: (req) => byAddress.fail(req.ip ?? ""),
+  });
 
   app.use("/api", (_req, res) => fail(res, 404, "No existe."));
 

@@ -346,6 +346,59 @@ describe("enlace entre la clínica y la app", () => {
     expect(log).toEqual(expect.arrayContaining(["portal.consent_signed", "portal.charge_approved", "portal.charge_declined", "portal.approval_requested"]));
   });
 
+  it("cita virtual: el paciente y el profesional se encuentran en la sala, y nadie más entra", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    const laura = await clinic.callerFor((await (await clinic.callerFor()).auth.login({ username: "laura", password: PASSWORD })).token);
+    const soon = new Date(Date.now() + 5 * 60_000);
+    const virtual = await admin.agenda.create({ patientId: maria, doctorId, startsAt: soon, durationMinutes: 30, modality: "virtual", reason: "", notes: "" });
+    const later = await admin.agenda.create({ patientId: maria, doctorId, startsAt: new Date(Date.now() + 3 * 86_400_000), durationMinutes: 30, modality: "virtual", reason: "", notes: "" });
+    const inPerson = await admin.agenda.create({ patientId: maria, doctorId, startsAt: new Date(Date.now() + 2 * 86_400_000), durationMinutes: 30, reason: "", notes: "" });
+    await expect(laura.portal.videoLink({ appointmentId: inPerson.id })).rejects.toThrow(/presencial/);
+    const { url } = await laura.portal.videoLink({ appointmentId: virtual.id });
+    const key = url.split("/").pop()!;
+    expect(url).toBe(`${base}/#sala/${virtual.id}/${key}`);
+    // La clave no viaja a la nube ni sale en la agenda: allá solo está su huella.
+    await sync();
+    expect(JSON.stringify((await store.query("select value from meta where key = 'rooms'")).rows)).not.toContain(key);
+    expect(JSON.stringify(await admin.agenda.list({ from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 20 * 86_400_000) }))).not.toContain(key);
+
+    const call = async (path: string, who: { token?: string; key?: string }, body?: unknown) => {
+      const res = await fetch(`${base}/api/call/${path}`, {
+        method: body ? "POST" : "GET",
+        headers: { ...(who.token ? { authorization: `Bearer ${who.token}` } : {}), ...(who.key ? { "x-sala-clave": who.key } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, any> };
+    };
+    const patient = { token: mariaToken };
+    const doctor = { key };
+    expect((await call(virtual.id, {})).status).toBe(401);
+    expect((await call(virtual.id, { key: "clave-inventada-000000000000" })).status).toBe(404);
+    expect((await call(inPerson.id, patient)).status).toBe(404);
+    expect(await call(virtual.id, patient)).toMatchObject({ status: 200, body: { role: "paciente", open: true, doctorName: "Dra. Laura Méndez", patientName: "", peerPresent: false } });
+    expect(await call(virtual.id, doctor)).toMatchObject({ status: 200, body: { role: "medico", open: true, patientName: "María González" } });
+    expect((await call(virtual.id, doctor)).body.iceServers).toEqual([{ urls: "stun:stun.l.google.com:19302" }]);
+    // La sala de una cita lejana existe, pero todavía no deja entrar.
+    expect(await call(later.id, patient)).toMatchObject({ status: 200, body: { open: false } });
+    expect((await call(`${later.id}/send`, patient, { data: { t: "hola" } })).status).toBe(409);
+
+    // El paciente saluda; el profesional lo recibe, incluso si ya estaba esperando.
+    const waiting = call(`${virtual.id}/poll`, doctor);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect((await call(virtual.id, patient)).body.peerPresent).toBe(true);
+    await call(`${virtual.id}/send`, patient, { data: { t: "hola" } });
+    expect((await waiting).body.messages).toEqual([{ t: "hola" }]);
+    await call(`${virtual.id}/send`, doctor, { data: { t: "oferta", sdp: "v=0" } });
+    await call(`${virtual.id}/send`, doctor, { data: { t: "ice", c: { candidate: "x" } } });
+    expect((await call(`${virtual.id}/poll`, patient)).body.messages).toEqual([{ t: "oferta", sdp: "v=0" }, { t: "ice", c: { candidate: "x" } }]);
+
+    // Al cancelar la cita, la sala deja de existir.
+    await admin.agenda.setStatus({ id: virtual.id, status: "cancelada" });
+    await sync();
+    expect((await call(virtual.id, doctor)).status).toBe(404);
+    expect((await call(virtual.id, patient)).status).toBe(404);
+  });
+
   it("al retirar el acceso, la cuenta y sus datos desaparecen de la nube", async () => {
     const admin = await clinic.callerFor(adminToken);
     await admin.portal.revoke({ patientId: maria });

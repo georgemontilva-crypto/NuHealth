@@ -174,6 +174,8 @@ export const appointments = pgTable(
     modality: text("modality").$type<AppointmentModality>().notNull().default("presencial"),
     /** Quién la creó: la clínica o el paciente desde la app. */
     origin: text("origin").$type<"clinica" | "app">().notNull().default("clinica"),
+    /** Clave con la que el profesional entra a la videollamada de una cita virtual. */
+    videoKey: text("video_key"),
     createdBy: uuid("created_by"),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),

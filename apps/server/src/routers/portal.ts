@@ -3,9 +3,9 @@ import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { can, formatMoney, portalSettingsInput } from "@nuhealth/shared";
-import { certificates, chargeItems, charges, patients, portalAccess, portalApprovals } from "../db/schema";
+import { appointments, certificates, chargeItems, charges, patients, portalAccess, portalApprovals } from "../db/schema";
 import { audit } from "../lib/audit";
-import { chargeHash, consentHash, describeApprovals, getPortalSettings, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
+import { ROOM_EARLY_MINUTES, chargeHash, consentHash, describeApprovals, ensureVideoKey, getPortalSettings, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
 import { sha256 } from "../lib/security";
 import { setSetting } from "../lib/settings";
 import { newTotpSecret, verifyTotp } from "../lib/totp";
@@ -196,6 +196,27 @@ export const portalRouter = router({
       await tx.update(portalApprovals).set({ status: "cancelado", cancelledBy: ctx.user.id, respondedAt: new Date() }).where(eq(portalApprovals.id, input.id));
       await audit(tx, { user: ctx.user, action: "portal.approval_cancelled", entity: row.kind === "consentimiento" ? "certificate" : "charge", entityId: row.certificateId ?? row.chargeId ?? row.id });
       return { ok: true };
+    }),
+  ),
+
+  /* ───────────── Videollamada ───────────── */
+
+  /**
+   * Enlace con el que el profesional entra a la videollamada de una cita virtual. Lleva una clave
+   * propia de esa cita: quien tenga el enlace entra como el profesional, así que no se comparte.
+   */
+  videoLink: withPermission("agenda.view").input(z.object({ appointmentId: z.uuid() })).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const settings = await getPortalSettings(tx);
+      if (!settings.enabled || !settings.url) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "La app del paciente no está activada en esta clínica." });
+      const [a] = await tx.select().from(appointments).where(eq(appointments.id, input.appointmentId)).limit(1);
+      if (!a) throw new TRPCError({ code: "NOT_FOUND", message: "La cita no existe." });
+      if (a.modality !== "virtual") throw new TRPCError({ code: "BAD_REQUEST", message: "Esta cita es presencial." });
+      if (a.doctorId !== ctx.user.id && !can(ctx.user.role, "clinic.manage")) throw new TRPCError({ code: "FORBIDDEN", message: "Solo el profesional de la cita entra a su videollamada." });
+      const [access] = await tx.select({ status: portalAccess.status }).from(portalAccess).where(eq(portalAccess.patientId, a.patientId)).limit(1);
+      if (access?.status !== "activo") throw new TRPCError({ code: "BAD_REQUEST", message: "El paciente no tiene la app activa: no puede entrar a la videollamada." });
+      const key = await ensureVideoKey(tx, a.id);
+      return { url: `${settings.url}/#sala/${a.id}/${key}`, opensAt: new Date(a.startsAt.getTime() - ROOM_EARLY_MINUTES * 60_000) };
     }),
   ),
 });

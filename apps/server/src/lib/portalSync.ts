@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import {
   BUSY_APPOINTMENT_STATUSES,
@@ -98,6 +99,22 @@ export async function freeSlots(db: Db, booking: PortalSettings["booking"], now 
 
 /* ───────────── Lo que se sube ───────────── */
 
+/* ───────────── Videollamadas ───────────── */
+
+/** Minutos antes y después de la cita en que la sala está abierta. */
+export const ROOM_EARLY_MINUTES = 15;
+export const ROOM_LATE_MINUTES = 60;
+const ROOM_STATUSES = ["programada", "confirmada", "en_espera"] as const;
+
+/** Clave de la sala de una cita virtual; se crea la primera vez que hace falta. */
+export async function ensureVideoKey(exec: Executor, appointmentId: string): Promise<string> {
+  const [row] = await exec.select({ key: appointments.videoKey }).from(appointments).where(eq(appointments.id, appointmentId)).limit(1);
+  if (row?.key) return row.key;
+  const key = randomBytes(24).toString("base64url");
+  await exec.update(appointments).set({ videoKey: key }).where(eq(appointments.id, appointmentId));
+  return key;
+}
+
 /* ───────────── Firmas y aprobaciones ───────────── */
 
 /** Huella de un consentimiento: lo que el paciente firma es exactamente este texto. */
@@ -171,6 +188,7 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
           status: appointments.status,
           modality: appointments.modality,
           reason: appointments.reason,
+          videoKey: appointments.videoKey,
           doctorName: users.fullName,
         })
         .from(appointments)
@@ -193,6 +211,16 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
         .where(inArray(labOrderItems.orderId, orders.map((o) => o.id)))
         .orderBy(asc(labOrderItems.position))
     : [];
+  // Salas de las citas virtuales de hoy en adelante. La clave se crea aquí si la cita aún no tiene.
+  const rooms: PortalSyncRequest["rooms"] = [];
+  for (const a of appts) {
+    if (a.modality !== "virtual" || !(ROOM_STATUSES as readonly string[]).includes(a.status)) continue;
+    const closesAt = new Date(a.startsAt.getTime() + (a.minutes + ROOM_LATE_MINUTES) * 60_000);
+    if (closesAt < now) continue;
+    const key = a.videoKey ?? (await ensureVideoKey(db, a.id));
+    rooms.push({ appointmentId: a.id, patientId: a.patientId, keyHash: sha256(key), doctorName: a.doctorName, startsAt: a.startsAt.toISOString(), opensAt: new Date(a.startsAt.getTime() - ROOM_EARLY_MINUTES * 60_000).toISOString(), closesAt: closesAt.toISOString() });
+  }
+
   // Lo pendiente de firmar o aprobar, y lo respondido en los últimos seis meses.
   const asked = ids.length
     ? await db
@@ -239,6 +267,7 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
         .slice(0, 40),
     })),
     revoked: access.filter((row) => row.access.status === "revocado" || !row.patient.active).map((row) => row.patient.id),
+    rooms,
     results: pending.map((a) => ({ actionId: a.id, ok: a.ok, message: a.message })),
   };
 }

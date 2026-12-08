@@ -29,7 +29,7 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Medicamentos en hospitalización: indicación con dosis, vía y frecuencia, registro de cada dosis dada o no dada con quién y cuándo, aviso de la dosis que toca | Funciona |
 | Reportes por periodo: atención, morbilidad por diagnóstico y sexo, ingresos por servicio, consultas por profesional y hospitalización, con exportación a Excel | Funciona |
 | Respaldos verificados: cada respaldo se vuelve a leer y descifrar, y cada semana se restaura en una base de prueba; respaldo automático antes de cada actualización | Funciona |
-| App del paciente (aparte, conectada por un enlace de sincronización): resultados validados, pedir, confirmar y cancelar citas presenciales o virtuales, código de identidad para recepción, llamada de emergencia, firma de consentimientos y aprobación de cobros | En etapas; ver [docs/app-paciente.md](docs/app-paciente.md) |
+| App del paciente (aparte, conectada por un enlace de sincronización): resultados validados, pedir, confirmar y cancelar citas presenciales o virtuales, videollamada, código de identidad para recepción, llamada de emergencia, firma de consentimientos y aprobación de cobros | En etapas; ver [docs/app-paciente.md](docs/app-paciente.md) |
 | Factura fiscal | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |

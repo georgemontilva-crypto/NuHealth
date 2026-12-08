@@ -2,6 +2,7 @@ import { CalendarDays, FlaskConical, House, ShieldCheck, UserRound } from "lucid
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, type Me, api, session } from "./api";
 import { Approvals } from "./approvals";
+import { DoctorRoom } from "./call";
 import { Account, Appointments, Home, IdentityCode, Results } from "./screens";
 import { Button, Card, Field, Input, Notice, cn } from "./ui";
 
@@ -94,7 +95,18 @@ function Access({ onToken }: { onToken: (token: string) => void }) {
   );
 }
 
+/** El profesional entra por un enlace del tipo /#sala/<cita>/<clave>, sin cuenta de paciente. */
+function doctorRoom(): { id: string; key: string } | null {
+  const match = /^#sala\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{16,})$/.exec(window.location.hash);
+  return match ? { id: match[1]!, key: match[2]! } : null;
+}
+
 export default function App() {
+  const [sala] = useState(doctorRoom);
+  return sala ? <DoctorRoom id={sala.id} roomKey={sala.key} /> : <PatientApp />;
+}
+
+function PatientApp() {
   const [token, setToken] = useState<string | null>(() => session.get());
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +199,7 @@ export default function App() {
           ) : null}
           {tab === "inicio" ? <Home me={me} patient={me.patient} go={setTab} /> : null}
           {tab === "resultados" ? <Results orders={me.patient.labOrders} clinic={me.clinic.name} /> : null}
-          {tab === "citas" ? <Appointments me={me} patient={me.patient} act={act} /> : null}
+          {tab === "citas" ? <Appointments me={me} patient={me.patient} act={act} token={token} /> : null}
           {tab === "firmas" ? <Approvals me={me} patient={me.patient} act={act} back={() => setTab("inicio")} /> : null}
           {tab === "codigo" ? <IdentityCode secret={me.patient.checkinSecret} /> : null}
           {tab === "cuenta" ? <Account me={me} patient={me.patient} token={token} onLogout={logout} /> : null}
