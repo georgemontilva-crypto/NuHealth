@@ -40,6 +40,34 @@ function Invoke-Logged([string]$Exe, [string[]]$Arguments) {
   return $p.ExitCode
 }
 
+# Ejecuta un programa con la cuenta del sistema (la misma con la que correra el servicio) y espera a que termine.
+# Hace falta para crear la base: sus archivos quedan en una carpeta que solo el sistema y los administradores
+# pueden abrir, y PostgreSQL renuncia a los permisos de administrador al arrancar.
+function Invoke-AsSystem([string]$Exe, [string[]]$Arguments) {
+  $name = "NuHealth instalacion " + [guid]::NewGuid().ToString("N").Substring(0, 8)
+  $out = Join-Path $DataDir "paso.log"
+  $quoted = ($Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join " "
+  $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument ('/c ""' + $Exe + '" ' + $quoted + ' > "' + $out + '" 2>&1"')
+  $principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
+  Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
+  try {
+    Start-ScheduledTask -TaskName $name
+    $deadline = (Get-Date).AddMinutes(5)
+    do {
+      Start-Sleep -Milliseconds 700
+      $task = Get-ScheduledTask -TaskName $name
+      $info = Get-ScheduledTaskInfo -TaskName $name
+    } while (($task.State -eq "Running" -or $info.LastTaskResult -eq 267009 -or $info.LastTaskResult -eq 267011) -and (Get-Date) -lt $deadline)
+    $code = $info.LastTaskResult
+  } finally {
+    Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+  }
+  Add-Content -Path $Log -Value ("> " + (Split-Path $Exe -Leaf) + " como sistema (codigo " + $code + ")")
+  Get-Content $out -ErrorAction SilentlyContinue | Add-Content -Path $Log
+  Remove-Item $out -Force -ErrorAction SilentlyContinue
+  return $code
+}
+
 # 1. Carpeta de datos, cerrada a los usuarios comunes del equipo (S-1-5-18 = sistema, S-1-5-32-544 = administradores).
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 & icacls $DataDir /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
@@ -74,7 +102,7 @@ if (Test-Path (Join-Path $PgBin "postgres.exe")) {
     $pwFile = Join-Path $DataDir "pw.tmp"
     [System.IO.File]::WriteAllText($pwFile, $PgPassword, (New-Object System.Text.UTF8Encoding $false))
     try {
-      $code = Invoke-Logged (Join-Path $PgBin "initdb.exe") @("-D", $PgData, "-U", "nuhealth", "-A", "scram-sha-256", "--pwfile=$pwFile", "-E", "UTF8", "--locale-provider=icu", "--icu-locale=es", "--locale=C")
+      $code = Invoke-AsSystem (Join-Path $PgBin "initdb.exe") @("-D", $PgData, "-U", "nuhealth", "-A", "scram-sha-256", "--pwfile=$pwFile", "-E", "UTF8", "--locale-provider=icu", "--icu-locale=es", "--locale=C")
       if ($code -ne 0) { throw "initdb termino con codigo $code" }
     } finally {
       Remove-Item $pwFile -Force -ErrorAction SilentlyContinue
