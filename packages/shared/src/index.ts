@@ -598,4 +598,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.18.0";
+export const APP_VERSION = "0.18.1";

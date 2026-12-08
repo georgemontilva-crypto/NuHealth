@@ -12,7 +12,13 @@ const dispense = withPermission("pharmacy.dispense").use(requireLicense);
 const manage = withPermission("pharmacy.manage").use(requireLicense);
 
 /** Un lote vencido no cuenta como existencia disponible. */
-const usable = sql`(${productLots.expiresOn} is null or ${productLots.expiresOn} >= current_date)`;
+/** Fecha de hoy en la hora de la clínica. La base trabaja en hora universal: de noche su "hoy" ya es mañana. */
+function localToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+const today = () => sql`${localToday()}::date`;
+const usable = () => sql`(${productLots.expiresOn} is null or ${productLots.expiresOn} >= ${today()})`;
 
 export const pharmacyRouter = router({
   /** Moneda en la que están los precios (la principal de la caja), o null si la caja no está configurada. */
@@ -28,10 +34,10 @@ export const pharmacyRouter = router({
         priceMinor: products.priceMinor,
         minStock: products.minStock,
         active: products.active,
-        stock: sql<number>`coalesce(sum(${productLots.quantity}) filter (where ${usable}), 0)::int`,
-        expired: sql<number>`coalesce(sum(${productLots.quantity}) filter (where not ${usable}), 0)::int`,
-        nextExpiry: sql<string | null>`min(${productLots.expiresOn}) filter (where ${productLots.quantity} > 0 and ${usable})`,
-        expiringSoon: sql<boolean>`coalesce(bool_or(${productLots.quantity} > 0 and ${usable} and ${productLots.expiresOn} <= current_date + ${EXPIRY_WARNING_DAYS}::int), false)`,
+        stock: sql<number>`coalesce(sum(${productLots.quantity}) filter (where ${usable()}), 0)::int`,
+        expired: sql<number>`coalesce(sum(${productLots.quantity}) filter (where not ${usable()}), 0)::int`,
+        nextExpiry: sql<string | null>`min(${productLots.expiresOn}) filter (where ${productLots.quantity} > 0 and ${usable()})`,
+        expiringSoon: sql<boolean>`coalesce(bool_or(${productLots.quantity} > 0 and ${usable()} and ${productLots.expiresOn} <= ${today()} + ${EXPIRY_WARNING_DAYS}::int), false)`,
       })
       .from(products)
       .leftJoin(productLots, eq(productLots.productId, products.id))
@@ -48,7 +54,7 @@ export const pharmacyRouter = router({
         lot: productLots.lot,
         expiresOn: productLots.expiresOn,
         quantity: productLots.quantity,
-        expired: sql<boolean>`not ${usable}`,
+        expired: sql<boolean>`not ${usable()}`,
       })
       .from(productLots)
       .where(and(eq(productLots.productId, input.id), gt(productLots.quantity, 0)))
@@ -169,7 +175,7 @@ export const pharmacyRouter = router({
         const lots = await tx
           .select({ id: productLots.id, quantity: productLots.quantity })
           .from(productLots)
-          .where(and(eq(productLots.productId, product.id), gt(productLots.quantity, 0), usable))
+          .where(and(eq(productLots.productId, product.id), gt(productLots.quantity, 0), usable()))
           .orderBy(sql`${productLots.expiresOn} asc nulls last`, asc(productLots.createdAt));
         const available = lots.reduce((sum, l) => sum + l.quantity, 0);
         if (available < item.quantity) {
