@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import {
@@ -11,8 +11,10 @@ import {
   appointmentRequestPayload,
   approvalAcceptPayload,
   approvalDeclinePayload,
+  benefitDetail,
   formatMoney,
   normalizeDocument,
+  planRequestPayload,
   portalSyncResponse,
   type PortalAction,
   type PortalApproval,
@@ -20,9 +22,10 @@ import {
   type PortalSyncRequest,
 } from "@nuhealth/shared";
 import type { Database, Db, Executor } from "../db/client";
-import { appointments, certificates, chargeItems, charges, clinic, emergencyRequests, labOrderItems, labOrders, patients, portalAccess, portalActions, portalApprovals, users } from "../db/schema";
+import { appointments, certificates, chargeItems, charges, clinic, emergencyRequests, labOrderItems, memberships, plans, labOrders, patients, portalAccess, portalActions, portalApprovals, users } from "../db/schema";
 import { assertSlotFree } from "../routers/agenda";
 import { audit } from "./audit";
+import { membershipStates } from "./plans";
 import { readSecretFile, writeSecretFile } from "./secrets";
 import { sha256 } from "./security";
 import { getSetting, setSetting } from "./settings";
@@ -39,7 +42,7 @@ export interface PortalSettings extends Omit<PortalSettingsInput, "key"> {
   lastError: string | null;
 }
 
-const DEFAULTS: PortalSettings = { enabled: false, url: "", emergencyPhone: "", ambulance: false, booking: DEFAULT_PORTAL_BOOKING, lastSyncAt: null, lastError: null };
+const DEFAULTS: PortalSettings = { enabled: false, url: "", emergencyPhone: "", ambulance: false, plans: false, booking: DEFAULT_PORTAL_BOOKING, lastSyncAt: null, lastError: null };
 /** Quien actúa en la auditoría cuando la acción viene de la app. */
 const APP_USER = "app-del-paciente";
 
@@ -238,12 +241,16 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
         .where(and(inArray(emergencyRequests.patientId, ids), gte(emergencyRequests.receivedAt, new Date(now.getTime() - 12 * 3_600_000))))
         .orderBy(desc(emergencyRequests.receivedAt))
     : [];
+  // Planes que la clínica ofrece y el de cada paciente.
+  const offered = settings.plans ? await db.select().from(plans).where(eq(plans.active, true)).orderBy(asc(plans.monthlyPriceMinor)) : [];
+  const currency = (await getSetting<{ base?: string }>(db, "currencies"))?.base ?? "USD";
+  const member = settings.plans ? await membershipStates(db, ids) : new Map();
   const pending = await db.select().from(portalActions).where(isNull(portalActions.reportedAt));
   const booking = await freeSlots(db, settings.booking, now);
 
   return {
     protocol: PORTAL_PROTOCOL,
-    clinic: { name: c?.name ?? "", phone: c?.phone ?? "", address: c?.address ?? "", emergencyPhone: settings.emergencyPhone || c?.phone || "", ambulance: settings.ambulance },
+    clinic: { name: c?.name ?? "", phone: c?.phone ?? "", address: c?.address ?? "", emergencyPhone: settings.emergencyPhone || c?.phone || "", ambulance: settings.ambulance, plans: settings.plans },
     booking: { enabled: settings.booking.enabled, allowVirtual: settings.booking.allowVirtual, ...booking },
     invites: access
       .filter((row) => row.access.status === "invitado" && row.access.codeHash && row.access.codeExpiresAt && row.access.codeExpiresAt > now && row.patient.active)
@@ -273,6 +280,7 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
         .filter((r) => r.patientId === p.id)
         .flatMap((r) => approvals.get(r.id) ?? [])
         .slice(0, 40),
+      membership: ((m) => (m ? { planId: m.planId, planName: m.planName, status: m.status, monthsPaid: m.monthsPaid, paidThrough: m.paidThrough, benefits: m.benefits.map((b: { name: string; detail: string; afterMonths: number; notes: string; unlocked: boolean }) => ({ name: b.name, detail: b.detail, afterMonths: b.afterMonths, notes: b.notes, unlocked: b.unlocked })) } : null))(member.get(p.id)),
       emergencies: emergencies
         .filter((e) => e.patientId === p.id)
         .slice(0, 10)
@@ -280,6 +288,13 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
     })),
     revoked: access.filter((row) => row.access.status === "revocado" || !row.patient.active).map((row) => row.patient.id),
     rooms,
+    plans: offered.map((plan) => ({
+      id: plan.id,
+      name: plan.name,
+      description: plan.description,
+      price: `${formatMoney(plan.monthlyPriceMinor, currency)} al mes`,
+      benefits: [...plan.benefits].sort((a, b) => a.afterMonths - b.afterMonths).map((b) => ({ name: b.name, detail: benefitDetail(b), afterMonths: b.afterMonths, notes: b.notes })),
+    })),
     results: pending.map((a) => ({ actionId: a.id, ok: a.ok, message: a.message })),
   };
 }
@@ -316,6 +331,9 @@ async function execute(tx: Executor, action: PortalAction, settings: PortalSetti
     } catch {
       fail("Ese horario acaba de ocuparse. Elige otro.");
     }
+    if (request.coverage === "plan" && (await membershipStates(tx, [action.patientId])).get(action.patientId)?.status !== "activa") {
+      fail("Tu plan no está al día. Pide la cita como particular o ponte al día en la clínica.");
+    }
     const [mine] = await tx
       .select({ id: appointments.id })
       .from(appointments)
@@ -324,10 +342,22 @@ async function execute(tx: Executor, action: PortalAction, settings: PortalSetti
     if (mine) fail("Ya tienes una cita a esa hora.");
     const [created] = await tx
       .insert(appointments)
-      .values({ patientId: action.patientId, doctorId: request.doctorId, startsAt, durationMinutes: request.minutes, reason: request.reason || null, modality: request.modality, origin: "app" })
+      .values({ patientId: action.patientId, doctorId: request.doctorId, startsAt, durationMinutes: request.minutes, reason: request.reason || null, modality: request.modality, coverage: request.coverage, origin: "app" })
       .returning({ id: appointments.id });
     await audit(tx, { username: APP_USER, action: "portal.appointment_requested", entity: "appointment", entityId: created!.id, detail: { recordNumber, startsAt: startsAt.toISOString(), modality: request.modality } });
     return "Tu cita quedó agendada.";
+  }
+
+  if (action.type === "plan.request") {
+    if (!settings.plans) fail("La clínica no está ofreciendo planes por la app.");
+    const { planId } = planRequestPayload.parse(action.payload);
+    const [plan] = await tx.select().from(plans).where(and(eq(plans.id, planId), eq(plans.active, true))).limit(1);
+    if (!plan) fail("Ese plan ya no está disponible.");
+    const [live] = await tx.select({ id: memberships.id }).from(memberships).where(and(eq(memberships.patientId, action.patientId), ne(memberships.status, "cancelada"))).limit(1);
+    if (live) fail("Ya tienes un plan o una solicitud en curso. Para cambiarlo, comunícate con la clínica.");
+    await tx.insert(memberships).values({ patientId: action.patientId, planId, status: "solicitada", origin: "app" });
+    await audit(tx, { username: APP_USER, action: "portal.plan_requested", entity: "patient", entityId: action.patientId, detail: { recordNumber, plan: plan!.name } });
+    return "Solicitud recibida. El plan empieza cuando pagues la primera mensualidad en la clínica.";
   }
 
   if (action.type === "ambulance.request") {

@@ -9,6 +9,7 @@ import BackupsCard from "../components/BackupsCard";
 import ConnectionCard from "../components/ConnectionCard";
 import LicenseCard from "../components/LicenseCard";
 import { PatientAppCard } from "../components/PatientApp";
+import { PlansCard } from "../components/Plans";
 import PasswordInput from "../components/PasswordInput";
 import ProtectionCard from "../components/ProtectionCard";
 import SecondFactorCard from "../components/SecondFactor";
@@ -258,6 +259,7 @@ export default function Settings() {
               <ProtectionCard />
             </>
           ) : null}
+          {can("clinic.manage") ? <PlansCard /> : null}
           {can("clinic.manage") ? <PatientAppCard /> : null}
           {can("backups.manage") ? <BackupsCard /> : null}
         </div>

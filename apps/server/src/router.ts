@@ -13,6 +13,7 @@ import { dashboardRouter } from "./routers/dashboard";
 import { certificatesRouter, documentsRouter } from "./routers/documents";
 import { licenseRouter } from "./routers/license";
 import { patientsRouter } from "./routers/patients";
+import { plansRouter } from "./routers/plans";
 import { portalRouter } from "./routers/portal";
 import { reportsRouter } from "./routers/reports";
 import { systemRouter } from "./routers/system";
@@ -38,6 +39,7 @@ export const appRouter = router({
   certificates: certificatesRouter,
   reports: reportsRouter,
   portal: portalRouter,
+  plans: plansRouter,
   audit: auditRouter,
   dashboard: dashboardRouter,
   backups: backupsRouter,

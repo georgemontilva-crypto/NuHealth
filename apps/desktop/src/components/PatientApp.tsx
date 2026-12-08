@@ -28,13 +28,13 @@ function Toggle({ label, text, checked, onChange }: { label: string; text: strin
 export function PatientAppCard() {
   const trpc = useTRPC();
   const settings = useQuery(trpc.portal.settings.queryOptions());
-  const [form, setForm] = useState<null | { enabled: boolean; url: string; key: string; emergencyPhone: string; ambulance: boolean; booking: { enabled: boolean; allowVirtual: boolean; days: number[]; from: string; to: string; slotMinutes: number; daysAhead: number } }>(null);
+  const [form, setForm] = useState<null | { enabled: boolean; url: string; key: string; emergencyPhone: string; ambulance: boolean; plans: boolean; booking: { enabled: boolean; allowVirtual: boolean; days: number[]; from: string; to: string; slotMinutes: number; daysAhead: number } }>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (settings.data && !form) {
-      const { enabled, url, emergencyPhone, ambulance, booking } = settings.data;
-      setForm({ enabled, url, key: "", emergencyPhone, ambulance, booking });
+      const { enabled, url, emergencyPhone, ambulance, plans, booking } = settings.data;
+      setForm({ enabled, url, key: "", emergencyPhone, ambulance, plans, booking });
     }
   }, [settings.data, form]);
 
@@ -93,6 +93,8 @@ export function PatientAppCard() {
             checked={form.ambulance}
             onChange={(ambulance) => patch({ ambulance })}
           />
+
+          <Toggle label="Ofrecer los planes de salud" text="El paciente ve los planes de la clínica, solicita uno y sigue en la app lo que tiene habilitado. El pago se hace en Caja." checked={form.plans} onChange={(plans) => patch({ plans })} />
 
           <div className="space-y-4 rounded-[20px] bg-field p-4">
             <Toggle label="Recibir citas por la app" text="El paciente elige entre los horarios libres de cada profesional." checked={form.booking.enabled} onChange={(enabled) => book({ enabled })} />

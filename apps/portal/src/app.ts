@@ -11,6 +11,8 @@ import {
   appointmentRefPayload,
   appointmentRequestPayload,
   approvalAcceptPayload,
+  planRequestPayload,
+  portalPlan,
   approvalDeclinePayload,
   passwordSchema,
   portalBooking,
@@ -131,6 +133,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
         await setMeta(sql, "clinic", body.clinic);
         await setMeta(sql, "booking", body.booking);
         await setMeta(sql, "rooms", body.rooms);
+        await setMeta(sql, "plans", body.plans);
         await setMeta(sql, "synced", { at: new Date().toISOString() });
 
         // Acceso retirado por la clínica: la cuenta y todo lo suyo desaparecen de aquí.
@@ -288,9 +291,10 @@ export function createPortal(store: Store, config: PortalConfig): Express {
   app.get(
     "/api/me",
     authed(async (_req, res, patientId) => {
-      const clinic = (await getMeta<z.infer<typeof portalClinic>>(store, "clinic")) ?? { name: "", phone: "", address: "", emergencyPhone: "" };
+      const clinic = (await getMeta<z.infer<typeof portalClinic>>(store, "clinic")) ?? { name: "", phone: "", address: "", emergencyPhone: "", ambulance: false, plans: false };
       const booking = (await getMeta<Booking>(store, "booking")) ?? { enabled: false, allowVirtual: false, doctors: [], slots: [] };
       const synced = await getMeta<{ at: string }>(store, "synced");
+      const plans = clinic.plans ? ((await getMeta<z.infer<typeof portalPlan>[]>(store, "plans")) ?? []) : [];
       const patient = (await store.query<{ data: Patient }>("select data from patients where patient_id = $1", [patientId])).rows[0]?.data ?? null;
       const requests = (
         await store.query<{ id: string; type: string; payload: Record<string, unknown>; created_at: Date; ok: boolean | null; message: string }>(
@@ -306,6 +310,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
       res.setHeader("Cache-Control", "no-store");
       res.json({
         clinic,
+        plans,
         syncedAt: synced?.at ?? null,
         // Mientras la clínica no haya sincronizado tras crear la cuenta, todavía no hay datos.
         patient,
@@ -330,7 +335,16 @@ const urgent = input.type === "ambulance.request";
                 const open = Number((await sql.query<{ n: string }>("select count(*) as n from actions where patient_id = $1 and resolved_at is null", [patientId])).rows[0]?.n ?? 0);
         if (open >= 10 && !urgent) return { error: "Tienes varias solicitudes esperando respuesta de la clínica. Espera a que se procesen." };
         let payload: Record<string, unknown>;
-        if (input.type === "ambulance.request") {
+        if (input.type === "plan.request") {
+          const request = planRequestPayload.parse(input.payload);
+          const clinic = await getMeta<z.infer<typeof portalClinic>>(sql, "clinic");
+          const plans = (await getMeta<z.infer<typeof portalPlan>[]>(sql, "plans")) ?? [];
+          if (!clinic?.plans || !plans.some((p) => p.id === request.planId)) return { error: "Ese plan no está disponible." };
+          if (patient.membership) return { error: "Ya tienes un plan o una solicitud en curso. Para cambiarlo, comunícate con la clínica." };
+          const repeated = (await sql.query("select 1 from actions where patient_id = $1 and type = 'plan.request' and resolved_at is null", [patientId])).rows[0];
+          if (repeated) return { error: "Tu solicitud ya está en camino a la clínica." };
+          payload = request;
+        } else if (input.type === "ambulance.request") {
           const clinic = await getMeta<z.infer<typeof portalClinic>>(sql, "clinic");
           if (!clinic?.ambulance) return { error: "La clínica no atiende solicitudes de ambulancia por la app. Llama por teléfono." };
           // Un par de reintentos caben; más que eso en una hora es un error o un abuso.
@@ -342,6 +356,7 @@ const urgent = input.type === "ambulance.request";
           const booking = await getMeta<Booking>(sql, "booking");
           if (!booking?.enabled) return { error: "La clínica no está recibiendo citas por la app en este momento." };
           if (request.modality === "virtual" && !booking.allowVirtual) return { error: "La clínica no ofrece citas virtuales por la app." };
+          if (request.coverage === "plan" && patient.membership?.status !== "activa") return { error: "Tu plan no está al día. Pide la cita como particular." };
           if (!booking.slots.some((s) => s.doctorId === request.doctorId && s.startsAt === request.startsAt && s.minutes === request.minutes)) return { error: "Ese horario ya no está disponible. Elige otro." };
           const clash = (await sql.query("select 1 from actions where type = 'appointment.request' and resolved_at is null and payload->>'doctorId' = $1 and payload->>'startsAt' = $2", [request.doctorId, request.startsAt])).rows[0];
           if (clash) return { error: "Alguien acaba de pedir ese horario. Elige otro." };

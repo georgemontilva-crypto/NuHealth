@@ -278,8 +278,9 @@ function AppointmentDetail({ appointment, onClose, onEdit }: { appointment: Appo
               </dd>
             </div>
           ) : null}
-          {appointment.modality === "virtual" || appointment.origin === "app" ? (
+          {appointment.modality === "virtual" || appointment.origin === "app" || appointment.coverage === "plan" ? (
             <div className="flex flex-wrap gap-2">
+              {appointment.coverage === "plan" ? <Badge solid>Por su plan de salud</Badge> : null}
               {appointment.modality === "virtual" ? <Badge solid>Cita virtual</Badge> : null}
               {appointment.origin === "app" ? <Badge>Pedida por la app</Badge> : null}
             </div>
@@ -482,7 +483,7 @@ export default function Agenda() {
                           {a.patientLastName}, {a.patientFirstName}
                         </span>
                         <span className="block truncate text-[13px] text-ink-3">
-                          {[a.modality === "virtual" ? "Virtual" : null, a.origin === "app" ? "Pedida por la app" : null, a.reason, doctorId === "all" ? a.doctorName : null].filter(Boolean).join(" · ") ||
+                          {[a.modality === "virtual" ? "Virtual" : null, a.coverage === "plan" ? "Por plan" : null, a.origin === "app" ? "Pedida por la app" : null, a.reason, doctorId === "all" ? a.doctorName : null].filter(Boolean).join(" · ") ||
                             "Sin motivo indicado"}
                         </span>
                       </span>

@@ -91,6 +91,7 @@ export const agendaRouter = router({
           reason: appointments.reason,
           notes: appointments.notes,
           modality: appointments.modality,
+          coverage: appointments.coverage,
           origin: appointments.origin,
           patientId: appointments.patientId,
           patientFirstName: patients.firstName,

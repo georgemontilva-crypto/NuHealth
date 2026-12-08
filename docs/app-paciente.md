@@ -136,16 +136,37 @@ siempre hay alguien frente al sistema que pueda responder.
 solicitud no la ve nadie. Por eso la app muestra siempre el botón de llamar, avisa cuando la clínica
 todavía no la recibió y pide llamar si pasa un minuto. La app no sustituye al número de emergencias.
 
+### 8. Planes de salud (opcional)
+
+La clínica puede ofrecer sus propios planes: el paciente paga una mensualidad y, mientras está al
+día, tiene servicios incluidos o con descuento.
+
+1. **Ajustes → Planes de salud → Nuevo plan.** Nombre, mensualidad y beneficios. Cada beneficio es
+   «incluido» o «con descuento», puede tener un tope de veces al año y un **plazo de espera**: los
+   meses pagados que hacen falta para usarlo. «Cargar los más comunes» trae un punto de partida
+   (consultas y emergencias desde el primer día; laboratorio y especialistas al mes; estudios a los
+   3 meses; hospitalización, cirugía y chequeo anual a los 6; maternidad a los 10) que se ajusta a
+   lo que la clínica de verdad ofrece.
+2. **Ajustes → App del paciente → Ofrecer los planes de salud**, para que salgan en la app.
+3. El paciente lo solicita en la app, o recepción lo afilia desde su ficha.
+4. **Ficha → Plan de salud → Cargar mensualidades a Caja.** Se crea un cobro normal; cuando queda
+   pagado, esos meses cuentan. Lo pagado define hasta qué día está cubierto y qué beneficios ya
+   tiene habilitados. El paciente lo ve en «Mi plan» y, al pedir una cita, puede marcar «Por mi plan».
+
+Lo que todavía hace el personal a mano: aplicar el descuento al crear el cobro y llevar la cuenta
+de los topes anuales. El sistema muestra qué está habilitado, pero no descuenta solo. En la app no
+se paga.
+
 ## Qué incluye y qué falta
 
 Incluye: cuenta del paciente, resultados validados, citas (pedir, confirmar, cancelar; presencial o
 virtual), videollamada, código de identidad, llamada de emergencia y solicitud de ambulancia con
-ubicación, firma de consentimientos y aprobación de cobros. Lo que el paciente pide llega a la
+ubicación, firma de consentimientos, aprobación de cobros y planes de salud con plazos de espera. Lo que el paciente pide llega a la
 clínica en segundos, no al minuto siguiente.
 
 Pendiente, en este orden:
 
-1. Pólizas de la clínica (opcional): contratarlas y agendar por póliza.
+1. Planes de salud: descuento automático en Caja, control de topes anuales y pago en línea.
 2. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
 
 ## Antes de usarla con pacientes reales

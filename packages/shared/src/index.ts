@@ -7,6 +7,7 @@ export * from "./pharmacy";
 export * from "./allergies";
 export * from "./documents";
 export * from "./portal";
+export * from "./plans";
 import { COUNTRY_CODES } from "./countries";
 
 /* ───────────── Roles y permisos ───────────── */
@@ -618,6 +619,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "portal.charge_declined": "Cobro no aprobado desde la app",
   "portal.ambulance_requested": "Ambulancia pedida desde la app",
   "portal.ambulance_attended": "Solicitud de ambulancia atendida",
+  "portal.plan_requested": "Plan de salud solicitado desde la app",
+  "plan.saved": "Plan de salud guardado",
+  "plan.enrolled": "Paciente afiliado a un plan",
+  "plan.charged": "Mensualidad de un plan cargada a Caja",
+  "plan.cancelled": "Afiliación a un plan cancelada",
   "inpatient.bed_saved": "Cama modificada",
   "inpatient.admitted": "Paciente hospitalizado",
   "inpatient.viewed": "Hospitalización abierta",
@@ -631,4 +637,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.24.0";
+export const APP_VERSION = "0.25.0";

@@ -70,7 +70,7 @@ quienes la usan) pasa a estar también en un servidor en internet.
 - ¿Vale como consentimiento informado una firma hecha con el dedo en la app (firma electrónica simple: cuenta del paciente, fecha, huella del texto)? ¿Para qué procedimientos se exige papel o firma certificada?
 - Menores y representados: ¿quién puede tener la cuenta?
 - Telemedicina: ¿qué se exige para atender una cita virtual (registro, consentimiento, receta)?
-- Pólizas propias de la clínica: vender una póliza suele ser actividad aseguradora regulada. Confirmar si la clínica puede ofrecerla o si debe ser un plan de servicios prepagados con otro marco.
+- Planes de salud de la clínica (mensualidad a cambio de servicios incluidos o con descuento): en muchos países es medicina prepagada o actividad aseguradora, con registro, reservas y contrato regulados. Confirmar bajo qué figura puede ofrecerlos la clínica, qué debe decir el contrato (plazos de espera, exclusiones, preexistencias, mora) y si puede llamarse “póliza”. En el sistema se llaman “planes de salud” y están apagados hasta que la clínica los active.
 
 ## Qué hacer con las respuestas
 

@@ -42,7 +42,7 @@ function AppointmentLine({ a }: { a: Appointment }) {
 
 /* ───────────── Inicio ───────────── */
 
-export function Home({ me, patient, go, ambulance, refresh }: { me: Me; patient: Patient; go: (tab: "resultados" | "citas" | "codigo" | "firmas") => void; ambulance: (payload: Record<string, unknown>) => Promise<string>; refresh: () => Promise<void> }) {
+export function Home({ me, patient, go, ambulance, refresh }: { me: Me; patient: Patient; go: (tab: "resultados" | "citas" | "codigo" | "firmas" | "plan") => void; ambulance: (payload: Record<string, unknown>) => Promise<string>; refresh: () => Promise<void> }) {
   const [asking, setAsking] = useState(false);
   const next = upcoming(patient.appointments)[0];
   const latest = patient.labOrders[0];
@@ -130,6 +130,19 @@ export function Home({ me, patient, go, ambulance, refresh }: { me: Me; patient:
           </Card>
         </button>
       </div>
+
+      {me.clinic.plans && (patient.membership || (me.plans ?? []).length) ? (
+        <button type="button" onClick={() => go("plan")} className="block w-full text-left">
+          <Card className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-medium text-ink-3">{patient.membership ? "Mi plan de salud" : "Planes de salud"}</p>
+              <p className="mt-1 truncate text-[17px] font-semibold">{patient.membership ? patient.membership.planName : "Consultas y descuentos por una mensualidad"}</p>
+              {patient.membership ? <p className="mt-0.5 text-[13px] text-ink-2">{patient.membership.status === "activa" ? `Al día · ${patient.membership.benefits.filter((b) => b.unlocked).length} de ${patient.membership.benefits.length} beneficios habilitados` : patient.membership.status === "vencida" ? "Vencido: paga tu mensualidad en la clínica" : "Solicitado: falta la primera mensualidad"}</p> : null}
+            </div>
+            <ChevronRight className="size-5 shrink-0 text-ink-3" aria-hidden />
+          </Card>
+        </button>
+      ) : null}
 
       <Card>
         <p className="text-[13px] font-medium text-ink-3">Emergencias</p>
@@ -227,9 +240,11 @@ function Booking({ me, act, onClose }: { me: Me; act: Act; onClose: () => void }
   const [day, setDay] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [reason, setReason] = useState("");
+  const [coverage, setCoverage] = useState<"particular" | "plan">("particular");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const plan = me.patient?.membership?.status === "activa" ? me.patient.membership : null;
 
   const mine = useMemo(() => slots.filter((s) => s.doctorId === doctorId), [slots, doctorId]);
   const days = useMemo(() => [...new Set(mine.map((s) => fmt.dayKey(s.startsAt)))].sort(), [mine]);
@@ -243,7 +258,7 @@ function Booking({ me, act, onClose }: { me: Me; act: Act; onClose: () => void }
     setBusy(true);
     setError(null);
     try {
-      await act("appointment.request", { doctorId, startsAt: slot.startsAt, minutes: slot.minutes, modality, reason });
+      await act("appointment.request", { doctorId, startsAt: slot.startsAt, minutes: slot.minutes, modality, reason, coverage: plan ? coverage : "particular" });
       setSent(true);
     } catch (problem) {
       setError(message(problem));
@@ -321,6 +336,19 @@ function Booking({ me, act, onClose }: { me: Me; act: Act; onClose: () => void }
                   ))}
                 </div>
               </div>
+              {plan ? (
+                <div>
+                  <p className="mb-2 text-sm font-medium text-ink-2">¿Cómo la pagas?</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["particular", "plan"] as const).map((c) => (
+                      <button key={c} type="button" aria-pressed={coverage === c} onClick={() => setCoverage(c)} className={cn("h-[52px] rounded-2xl px-2 text-[15px] font-semibold", coverage === c ? "bg-invert text-on-invert" : "bg-field")}>
+                        {c === "plan" ? "Por mi plan" : "Particular"}
+                      </button>
+                    ))}
+                  </div>
+                  {coverage === "plan" ? <p className="mt-2 text-[13px] leading-relaxed text-ink-3">La clínica confirma en recepción qué cubre {plan.planName} para esta cita.</p> : null}
+                </div>
+              ) : null}
               <Field label="Motivo (opcional)">
                 <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Control, primera consulta…" autoComplete="off" />
               </Field>

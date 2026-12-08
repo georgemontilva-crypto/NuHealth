@@ -7,6 +7,22 @@ export interface Clinic {
   address: string;
   emergencyPhone: string;
   ambulance?: boolean;
+  plans?: boolean;
+}
+export interface Plan {
+  id: string;
+  name: string;
+  description: string;
+  price: string;
+  benefits: { name: string; detail: string; afterMonths: number; notes: string }[];
+}
+export interface Membership {
+  planId: string;
+  planName: string;
+  status: "solicitada" | "activa" | "vencida";
+  monthsPaid: number;
+  paidThrough: string | null;
+  benefits: { name: string; detail: string; afterMonths: number; notes: string; unlocked: boolean }[];
 }
 export interface Slot {
   doctorId: string;
@@ -44,7 +60,7 @@ export interface Approval {
 }
 export interface PatientRequest {
   id: string;
-  type: "appointment.request" | "appointment.confirm" | "appointment.cancel" | "approval.accept" | "approval.decline" | "ambulance.request";
+  type: "appointment.request" | "appointment.confirm" | "appointment.cancel" | "approval.accept" | "approval.decline" | "ambulance.request" | "plan.request";
   payload: Record<string, unknown>;
   createdAt: string;
   status: "pendiente" | "aceptada" | "rechazada";
@@ -52,8 +68,9 @@ export interface PatientRequest {
 }
 export interface Me {
   clinic: Clinic;
+  plans?: Plan[];
   syncedAt: string | null;
-  patient: null | { patientId: string; firstName: string; lastName: string; document: string; recordNumber: number; checkinSecret: string; appointments: Appointment[]; labOrders: LabOrder[]; approvals?: Approval[]; emergencies?: { id: string; requestedAt: string; receivedAt: string; attendedAt: string | null }[] };
+  patient: null | { patientId: string; firstName: string; lastName: string; document: string; recordNumber: number; checkinSecret: string; appointments: Appointment[]; labOrders: LabOrder[]; approvals?: Approval[]; membership?: Membership | null; emergencies?: { id: string; requestedAt: string; receivedAt: string; attendedAt: string | null }[] };
   booking: { enabled: boolean; allowVirtual: boolean; doctors: { id: string; name: string; specialty: string }[]; slots: Slot[] };
   requests: PatientRequest[];
 }

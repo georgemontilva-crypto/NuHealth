@@ -30,6 +30,7 @@ import type {
   Diagnosis,
   DischargeKind,
   DocType,
+  PlanBenefit,
   DocumentKind,
   InpatientNoteKind,
   LabFlag,
@@ -175,6 +176,8 @@ export const appointments = pgTable(
     modality: text("modality").$type<AppointmentModality>().notNull().default("presencial"),
     /** Quién la creó: la clínica o el paciente desde la app. */
     origin: text("origin").$type<"clinica" | "app">().notNull().default("clinica"),
+    /** Cómo se paga: por cuenta del paciente o con su plan de salud. */
+    coverage: text("coverage").$type<"particular" | "plan">().notNull().default("particular"),
     /** Clave con la que el profesional entra a la videollamada de una cita virtual. */
     videoKey: text("video_key"),
     createdBy: uuid("created_by"),
@@ -805,4 +808,60 @@ export const emergencyRequests = pgTable(
     outcome: text("outcome"),
   },
   (t) => [index("emergency_requests_open_idx").on(t.attendedAt), index("emergency_requests_patient_idx").on(t.patientId, t.receivedAt)],
+);
+
+/* ───────────── Planes de salud ───────────── */
+
+/** Plan que la clínica ofrece: mensualidad y beneficios, cada uno con su plazo de espera. */
+export const plans = pgTable("plans", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  monthlyPriceMinor: money("monthly_price_minor").notNull(),
+  active: boolean("active").notNull().default(true),
+  benefits: jsonb("benefits").$type<PlanBenefit[]>().notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Afiliación de un paciente a un plan. Un paciente tiene, como mucho, una afiliación viva. */
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => plans.id),
+    status: text("status").$type<"solicitada" | "activa" | "cancelada">().notNull(),
+    origin: text("origin").$type<"clinica" | "app">().notNull().default("clinica"),
+    requestedAt: ts("requested_at").notNull().defaultNow(),
+    /** Día desde el que cuenta lo pagado. */
+    startedOn: date("started_on"),
+    createdBy: uuid("created_by").references(() => users.id),
+    cancelledBy: uuid("cancelled_by").references(() => users.id),
+    cancelledAt: ts("cancelled_at"),
+    cancelReason: text("cancel_reason"),
+  },
+  (t) => [index("memberships_patient_idx").on(t.patientId, t.requestedAt), uniqueIndex("memberships_live_idx").on(t.patientId).where(sql`status <> 'cancelada'`)],
+);
+
+/** Mensualidades cargadas a Caja. Cuentan como pagadas cuando el cobro queda pagado. */
+export const membershipPayments = pgTable(
+  "membership_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    membershipId: uuid("membership_id")
+      .notNull()
+      .references(() => memberships.id),
+    chargeId: uuid("charge_id")
+      .notNull()
+      .references(() => charges.id),
+    months: integer("months").notNull(),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("membership_payments_idx").on(t.membershipId)],
 );

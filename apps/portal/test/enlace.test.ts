@@ -444,6 +444,74 @@ describe("enlace entre la clínica y la app", () => {
     expect((await admin.portal.emergencies())[0]).toMatchObject({ lat: null, address: "Av. Libertador, edificio Sol, piso 3", attendedAt: null });
   });
 
+  it("planes de salud: el paciente lo solicita, paga en Caja y los beneficios se habilitan con los meses pagados", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    const benefits = [
+      { name: "Consultas de medicina general", kind: "incluido" as const, limitPerYear: 12, afterMonths: 0 },
+      { name: "Exámenes de laboratorio", kind: "descuento" as const, percent: 30, afterMonths: 1 },
+      { name: "Hospitalización", kind: "descuento" as const, percent: 20, afterMonths: 6 },
+    ];
+    await expect(admin.plans.save({ name: "Plan Familiar", monthlyPriceMinor: 2500, benefits: [{ name: "Laboratorio", kind: "descuento" }] })).rejects.toThrow(/porcentaje/);
+    const plan = await admin.plans.save({ name: "Plan Esencial", description: "Atención del día a día.", monthlyPriceMinor: 2500, benefits });
+    await sync();
+    // Mientras la clínica no los ofrezca en la app, no aparecen.
+    expect((await api("/api/me", { token: mariaToken })).body.plans).toEqual([]);
+    await admin.portal.save({ ...(await admin.portal.settings()), key: "", plans: true });
+    await sync();
+
+    const offered = (await api("/api/me", { token: mariaToken })).body.plans;
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatchObject({ id: plan.id, name: "Plan Esencial" });
+    expect(offered[0].price).toMatch(/25,00 al mes/);
+    expect(offered[0].benefits.map((b: any) => [b.name, b.detail, b.afterMonths])).toEqual([
+      ["Consultas de medicina general", "Incluido · hasta 12 veces al año", 0],
+      ["Exámenes de laboratorio", "30 % de descuento", 1],
+      ["Hospitalización", "20 % de descuento", 6],
+    ]);
+
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "plan.request", payload: { planId: plan.id } } })).status).toBe(200);
+    await sync();
+    expect((await admin.plans.requests()).map((r) => [r.firstName, r.planName, r.origin])).toEqual([["María", "Plan Esencial", "app"]]);
+    let mine = (await api("/api/me", { token: mariaToken })).body.patient.membership;
+    expect(mine).toMatchObject({ planName: "Plan Esencial", status: "solicitada", monthsPaid: 0, paidThrough: null });
+    expect(mine.benefits.every((b: any) => !b.unlocked)).toBe(true);
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "plan.request", payload: { planId: plan.id } } })).status).toBe(409);
+
+    // Sin pagar no puede agendar por el plan.
+    const slot = (await api("/api/me", { token: mariaToken })).body.booking.slots[20];
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "appointment.request", payload: { ...slot, modality: "presencial", coverage: "plan" } } })).status).toBe(409);
+
+    // La mensualidad se carga a Caja; cuenta cuando queda pagada.
+    const bill = await admin.plans.charge({ patientId: maria, months: 2 });
+    await expect(admin.plans.charge({ patientId: maria, months: 1 })).rejects.toThrow(/sin pagar/);
+    expect(await admin.plans.membership({ patientId: maria })).toMatchObject({ status: "solicitada", monthsPaid: 0, monthsPending: 2 });
+    await admin.billing.pay({ chargeId: bill.id, currency: "USD", amountMinor: 5000, method: "efectivo" });
+    const state = await admin.plans.membership({ patientId: maria });
+    expect(state).toMatchObject({ status: "activa", monthsPaid: 2, monthsPending: 0 });
+    expect(state!.benefits.map((b) => b.unlocked)).toEqual([true, true, false]);
+    expect((await admin.plans.requests())).toEqual([]);
+    await sync();
+    mine = (await api("/api/me", { token: mariaToken })).body.patient.membership;
+    expect(mine).toMatchObject({ status: "activa", monthsPaid: 2 });
+    expect(mine.paidThrough > new Date(Date.now() + 50 * 86_400_000).toISOString().slice(0, 10)).toBe(true);
+    expect(mine.benefits.map((b: any) => b.unlocked)).toEqual([true, true, false]);
+
+    // Ya al día, agenda por el plan y la clínica lo ve en la cita.
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "appointment.request", payload: { ...slot, modality: "presencial", coverage: "plan" } } })).status).toBe(200);
+    await sync();
+    const booked = (await admin.agenda.list({ from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 20 * 86_400_000) })).find((a) => a.startsAt.toISOString() === slot.startsAt);
+    expect(booked).toMatchObject({ coverage: "plan", origin: "app" });
+
+    // Con seis meses pagados se habilita lo que tiene plazo de espera.
+    const more = await admin.plans.charge({ patientId: maria, months: 4 });
+    await admin.billing.pay({ chargeId: more.id, currency: "USD", amountMinor: 10000, method: "efectivo" });
+    expect((await admin.plans.membership({ patientId: maria }))!.benefits.map((b) => b.unlocked)).toEqual([true, true, true]);
+
+    await admin.plans.cancel({ patientId: maria, reason: "Lo pidió el paciente" });
+    await sync();
+    expect((await api("/api/me", { token: mariaToken })).body.patient.membership).toBeNull();
+  });
+
   it("al retirar el acceso, la cuenta y sus datos desaparecen de la nube", async () => {
     const admin = await clinic.callerFor(adminToken);
     await admin.portal.revoke({ patientId: maria });

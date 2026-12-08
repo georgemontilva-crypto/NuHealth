@@ -3,11 +3,12 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, type Me, api, session } from "./api";
 import { Approvals } from "./approvals";
 import { DoctorRoom } from "./call";
+import { Plans } from "./plans";
 import { Account, Appointments, Home, IdentityCode, Results } from "./screens";
 import { Button, Card, Field, Input, Notice, cn } from "./ui";
 
-type Tab = "inicio" | "resultados" | "citas" | "codigo" | "cuenta" | "firmas";
-const TABS: { id: Exclude<Tab, "firmas">; label: string; icon: typeof House }[] = [
+type Tab = "inicio" | "resultados" | "citas" | "codigo" | "cuenta" | "firmas" | "plan";
+const TABS: { id: Exclude<Tab, "firmas" | "plan">; label: string; icon: typeof House }[] = [
   { id: "inicio", label: "Inicio", icon: House },
   { id: "resultados", label: "Resultados", icon: FlaskConical },
   { id: "citas", label: "Citas", icon: CalendarDays },
@@ -201,6 +202,7 @@ function PatientApp() {
           {tab === "resultados" ? <Results orders={me.patient.labOrders} clinic={me.clinic.name} /> : null}
           {tab === "citas" ? <Appointments me={me} patient={me.patient} act={act} token={token} /> : null}
           {tab === "firmas" ? <Approvals me={me} patient={me.patient} act={act} back={() => setTab("inicio")} /> : null}
+          {tab === "plan" ? <Plans me={me} patient={me.patient} act={act} back={() => setTab("inicio")} /> : null}
           {tab === "codigo" ? <IdentityCode secret={me.patient.checkinSecret} /> : null}
           {tab === "cuenta" ? <Account me={me} patient={me.patient} token={token} onLogout={logout} /> : null}
         </>

@@ -26,6 +26,22 @@ export const portalClinic = z.object({
   emergencyPhone: z.string().max(60).default(""),
   /** La clínica atiende solicitudes de ambulancia enviadas desde la app. */
   ambulance: z.boolean().default(false),
+  /** La clínica ofrece sus planes de salud en la app. */
+  plans: z.boolean().default(false),
+});
+
+const portalBenefit = z.object({ name: z.string().max(200), detail: z.string().max(200), afterMonths: z.number().int(), notes: z.string().max(300).default("") });
+/** Un plan de salud que la clínica ofrece. */
+export const portalPlan = z.object({ id, name: z.string().max(200), description: z.string().max(800).default(""), price: z.string().max(60), benefits: z.array(portalBenefit).max(60) });
+/** El plan de un paciente y qué tiene habilitado hoy. */
+export const portalMembership = z.object({
+  planId: id,
+  planName: z.string().max(200),
+  status: z.enum(["solicitada", "activa", "vencida"]),
+  monthsPaid: z.number().int(),
+  /** Último día cubierto por lo pagado (AAAA-MM-DD). */
+  paidThrough: z.string().max(10).nullable(),
+  benefits: z.array(portalBenefit.extend({ unlocked: z.boolean() })).max(60),
 });
 
 /** Un horario libre que la app puede ofrecer. */
@@ -115,6 +131,7 @@ export const portalPatient = z.object({
   appointments: z.array(portalAppointment).max(200),
   labOrders: z.array(portalLabOrder).max(200),
   approvals: z.array(portalApproval).max(100).default([]),
+  membership: portalMembership.nullable().default(null),
   /** Solicitudes de ambulancia de las últimas horas y si la clínica ya las atendió. */
   emergencies: z.array(z.object({ id, requestedAt: iso, receivedAt: iso, attendedAt: iso.nullable() })).max(20).default([]),
 });
@@ -130,7 +147,7 @@ export const portalInvite = z.object({
 });
 
 /* Lo que el paciente pide desde la app y la clínica ejecuta. */
-export const PORTAL_ACTION_TYPES = ["appointment.request", "appointment.confirm", "appointment.cancel", "approval.accept", "approval.decline", "ambulance.request"] as const;
+export const PORTAL_ACTION_TYPES = ["appointment.request", "appointment.confirm", "appointment.cancel", "approval.accept", "approval.decline", "ambulance.request", "plan.request"] as const;
 export type PortalActionType = (typeof PORTAL_ACTION_TYPES)[number];
 
 export const appointmentRequestPayload = z.object({
@@ -139,7 +156,10 @@ export const appointmentRequestPayload = z.object({
   minutes: z.number().int().min(5).max(480),
   modality: z.enum(APPOINTMENT_MODALITIES),
   reason: z.string().trim().max(200).default(""),
+  /** Cómo la quiere pagar: por su cuenta o con su plan de salud. */
+  coverage: z.enum(["particular", "plan"]).default("particular"),
 });
+export const planRequestPayload = z.object({ planId: id });
 export const appointmentRefPayload = z.object({ appointmentId: id });
 
 /** Solicitud de ambulancia. La ubicación puede faltar si el teléfono no la entrega: entonces va la dirección escrita. */
@@ -192,6 +212,7 @@ export const portalSyncRequest = z.object({
   /** Pacientes a los que la clínica les quitó el acceso: su cuenta deja de funcionar. */
   revoked: z.array(id).max(5000),
   rooms: z.array(portalRoom).max(5000).default([]),
+  plans: z.array(portalPlan).max(50).default([]),
   results: z.array(portalActionResult).max(5000),
 });
 export type PortalSyncRequest = z.infer<typeof portalSyncRequest>;
@@ -224,6 +245,8 @@ export const portalSettingsInput = z.object({
   emergencyPhone: z.string().trim().max(60).default(""),
   /** Atender solicitudes de ambulancia enviadas desde la app. */
   ambulance: z.boolean().default(false),
+  /** Ofrecer los planes de salud de la clínica en la app. */
+  plans: z.boolean().default(false),
   booking: z.object({
     enabled: z.boolean(),
     allowVirtual: z.boolean(),

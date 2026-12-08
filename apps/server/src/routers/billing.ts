@@ -36,7 +36,7 @@ const manage = withPermission("billing.manage").use(requireLicense);
 const SETTING = "currencies";
 const MAX_RANGE_DAYS = 370;
 
-async function requireConfig(exec: Executor): Promise<CurrencyConfig> {
+export async function requireConfig(exec: Executor): Promise<CurrencyConfig> {
   const config = await getSetting<CurrencyConfig>(exec, SETTING);
   if (!config) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Primero hay que elegir las monedas de la caja." });
