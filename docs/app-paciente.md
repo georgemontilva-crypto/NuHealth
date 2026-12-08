@@ -157,6 +157,38 @@ Lo que todavía hace el personal a mano: aplicar el descuento al crear el cobro 
 de los topes anuales. El sistema muestra qué está habilitado, pero no descuenta solo. En la app no
 se paga.
 
+## App para Android (Google Play)
+
+La misma app se empaqueta como aplicación de Android con Capacitor (`apps/paciente/android`). Lleva
+la interfaz dentro y habla con el servicio de la clínica por internet; pide permiso de cámara y
+micrófono (videollamada) y de ubicación (ambulancia) solo cuando hacen falta.
+
+**Compilarla.** En GitHub → Actions → «App del paciente (Android)» → *Run workflow*, con la dirección
+https del servicio. Deja un instalable de prueba (`mi-clinica-prueba-apk`) para instalar a mano en
+un teléfono.
+
+**Publicarla en Google Play.** Hace falta firmarla con una clave propia, que se crea una sola vez en
+tu equipo y **no se sube al repositorio**:
+
+```powershell
+keytool -genkeypair -v -keystore mi-clinica.jks -alias mi-clinica -keyalg RSA -keysize 2048 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("mi-clinica.jks")) | Set-Clipboard
+```
+
+En GitHub → Settings → Secrets and variables → Actions se guardan cuatro secretos:
+`ANDROID_KEYSTORE_BASE64` (lo copiado), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+(`mi-clinica`) y `ANDROID_KEY_PASSWORD`. Con ellos, la misma compilación deja además
+`mi-clinica-google-play-aab`, que es el archivo que se sube a Google Play Console. Guarda el `.jks`
+y sus contraseñas en un lugar seguro: sin ellos no se puede actualizar la app publicada.
+
+Antes de publicar: el identificador `com.nuhealth.paciente` y el nombre «Mi clínica» se cambian en
+`apps/paciente/capacitor.config.ts` y `android/app/build.gradle` (después de publicada, el
+identificador ya no se puede cambiar). Google pide además una política de privacidad publicada, la
+declaración de datos de salud y capturas de pantalla.
+
+**iPhone.** Usa el mismo código; falta generar el proyecto de Xcode y firmarlo con los certificados
+de la cuenta de Apple Developer. Apple revisa con más rigor las apps de salud.
+
 ## Qué incluye y qué falta
 
 Incluye: cuenta del paciente, resultados validados, citas (pedir, confirmar, cancelar; presencial o
@@ -167,7 +199,7 @@ clínica en segundos, no al minuto siguiente.
 Pendiente, en este orden:
 
 1. Planes de salud: descuento automático en Caja, control de topes anuales y pago en línea.
-2. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
+2. Publicación en Google Play (la app ya compila), versión para iPhone y avisos al teléfono.
 
 ## Antes de usarla con pacientes reales
 

@@ -1,5 +1,7 @@
 /** Cliente del servicio de la app. La sesión se guarda en el teléfono hasta que el paciente sale. */
 const TOKEN_KEY = "miclinica.sesion";
+/** Dirección del servicio. En la web es la misma página; en la app instalada se fija al compilar. */
+export const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) ?? "").replace(/\/+$/, "");
 
 export interface Clinic {
   name: string;
@@ -105,7 +107,7 @@ export const session = {
 async function call<T>(path: string, body?: unknown, token?: string | null): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(`${API_BASE}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),

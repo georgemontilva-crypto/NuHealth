@@ -1,5 +1,6 @@
 import { Mic, MicOff, PhoneOff, Video, VideoOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { API_BASE } from "./api";
 import { Button, Card, Notice, cn, fmt } from "./ui";
 
 /**
@@ -24,7 +25,7 @@ type Signal = { t: "hola"; r?: boolean } | { t: "oferta"; k: string; sdp: string
 const headers = (auth: CallAuth): Record<string, string> => ("token" in auth ? { authorization: `Bearer ${auth.token}` } : { "x-sala-clave": auth.key });
 
 async function request<T>(path: string, auth: CallAuth, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(`${API_BASE}${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: { ...headers(auth), ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),

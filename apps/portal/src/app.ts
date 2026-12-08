@@ -30,6 +30,8 @@ export interface PortalConfig {
   /** Carpeta con la app web compilada. */
   uiDir: string | null;
   sessionDays: number;
+  /** Orígenes de la app instalada (Android e iPhone), que llama a este servicio desde fuera de la página. */
+  appOrigins?: string[];
   /** Servidores con los que los dos teléfonos se encuentran para la videollamada (STUN y TURN). */
   iceServers?: IceServer[];
 }
@@ -99,6 +101,24 @@ export function createPortal(store: Store, config: PortalConfig): Express {
     res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     res.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+    next();
+  });
+  // La app instalada en el teléfono lleva la interfaz dentro y llama desde su propio origen.
+  // No se usan cookies: cada llamada va con el token de la sesión, así que basta con admitir esos orígenes.
+  const appOrigins = new Set(config.appOrigins ?? ["https://localhost", "capacitor://localhost"]);
+  app.use("/api", (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && appOrigins.has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Headers", "authorization, content-type, x-sala-clave");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST");
+      res.setHeader("Access-Control-Max-Age", "600");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
     next();
   });
   app.get("/health", (_req, res) => {

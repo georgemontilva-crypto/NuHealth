@@ -23,7 +23,7 @@ if (syncKey && syncKey.length < 24) {
 const store = await openStore({ databaseUrl: process.env.DATABASE_URL, dataDir: path.resolve(process.env.PORTAL_DATA_DIR ?? "data-portal") });
 const port = Number(process.env.PORT ?? 4500);
 const iceServers = parseIceServers(process.env.PORTAL_ICE_SERVERS);
-const app = createPortal(store, { syncKey: syncKey || null, uiDir, sessionDays: 30, iceServers });
+const app = createPortal(store, { syncKey: syncKey || null, uiDir, sessionDays: 30, iceServers, appOrigins: process.env.PORTAL_APP_ORIGINS ? process.env.PORTAL_APP_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean) : undefined });
 const server = app.listen(port, "0.0.0.0", () => {
   console.log(`\nApp del paciente · servicio en el puerto ${port}`);
   console.log(`  Base de datos: ${process.env.DATABASE_URL ? "PostgreSQL" : "embebida (solo para desarrollo)"}`);

@@ -512,6 +512,18 @@ describe("enlace entre la clínica y la app", () => {
     expect((await api("/api/me", { token: mariaToken })).body.patient.membership).toBeNull();
   });
 
+  it("la app instalada en el teléfono puede llamar al servicio; otras páginas no", async () => {
+    const preflight = await fetch(`${base}/api/me`, { method: "OPTIONS", headers: { origin: "https://localhost", "access-control-request-method": "GET", "access-control-request-headers": "authorization" } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("https://localhost");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("authorization");
+    const fromApp = await fetch(`${base}/api/me`, { headers: { origin: "capacitor://localhost", authorization: `Bearer ${mariaToken}` } });
+    expect(fromApp.status).toBe(200);
+    expect(fromApp.headers.get("access-control-allow-origin")).toBe("capacitor://localhost");
+    const fromElsewhere = await fetch(`${base}/api/me`, { headers: { origin: "https://otra-pagina.example", authorization: `Bearer ${mariaToken}` } });
+    expect(fromElsewhere.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
   it("al retirar el acceso, la cuenta y sus datos desaparecen de la nube", async () => {
     const admin = await clinic.callerFor(adminToken);
     await admin.portal.revoke({ patientId: maria });
