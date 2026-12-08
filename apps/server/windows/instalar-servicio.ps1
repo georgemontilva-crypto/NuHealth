@@ -1,21 +1,27 @@
 # Deja el servidor de NuHealth funcionando en esta computadora:
 #   - guarda los datos en C:\ProgramData\NuHealth, accesibles solo para el sistema y los administradores;
-#   - lo registra para que arranque solo al encender el equipo (sin que nadie inicie sesión) y se
-#     levante de nuevo si se cae;
-#   - abre en el cortafuegos los puertos que usan los demás equipos de la clínica.
+#   - instala PostgreSQL como servicio de Windows (si viene incluido) y crea la base de datos;
+#   - registra el servidor para que arranque solo al encender el equipo (sin que nadie inicie sesion)
+#     y se levante de nuevo si se cae;
+#   - abre en el cortafuegos los puertos que usan los demas equipos de la clinica.
 # Lo ejecuta el instalador con permisos de administrador. Se puede volver a ejecutar sin problema.
 param(
   [Parameter(Mandatory = $true)][string]$Dir,
   [string]$DataDir = (Join-Path $env:ProgramData "NuHealth"),
   [int]$Port = 4400,
-  [int]$HttpsPort = 4443
+  [int]$HttpsPort = 4443,
+  [int]$PgPort = 54329
 )
 
 $ErrorActionPreference = "Stop"
 $TaskName = "NuHealth Servidor"
 $RuleName = "NuHealth (servidor)"
+$PgService = "NuHealthPostgres"
 $Node = Join-Path $Dir "node.exe"
 $Entry = Join-Path $Dir "index.mjs"
+$PgBin = Join-Path $Dir "pgsql\bin"
+$PgData = Join-Path $DataDir "postgres"
+$PgKeyFile = Join-Path $DataDir "postgres.clave"
 
 if (-not (Test-Path $Node) -or -not (Test-Path $Entry)) {
   Write-Output "No se encontro el servidor en $Dir"
@@ -26,30 +32,96 @@ if (-not (Test-Path $Node) -or -not (Test-Path $Entry)) {
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 & icacls $DataDir /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
 
-# 2. Configuracion del servidor. Las rutas van con barras normales para que se lean sin sorpresas.
+# Se detiene el servidor si ya estaba instalado (una actualizacion).
+if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+  Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Node } | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+# 2. PostgreSQL como servicio de Windows. Escucha solo en esta computadora.
+$DatabaseUrl = $null
+if (Test-Path (Join-Path $PgBin "postgres.exe")) {
+  if (Test-Path $PgKeyFile) {
+    $PgPassword = (Get-Content $PgKeyFile -Raw).Trim()
+  } else {
+    $bytes = New-Object byte[] 24
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $PgPassword = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+    [System.IO.File]::WriteAllText($PgKeyFile, $PgPassword, (New-Object System.Text.UTF8Encoding $false))
+  }
+
+  if (-not (Test-Path (Join-Path $PgData "PG_VERSION"))) {
+    Write-Output "Creando la base de datos PostgreSQL..."
+    $pwFile = Join-Path $DataDir "pw.tmp"
+    [System.IO.File]::WriteAllText($pwFile, $PgPassword, (New-Object System.Text.UTF8Encoding $false))
+    try {
+      & (Join-Path $PgBin "initdb.exe") -D $PgData -U nuhealth -A scram-sha-256 "--pwfile=$pwFile" -E UTF8 --locale-provider=icu --icu-locale=es --locale=C | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "initdb termino con codigo $LASTEXITCODE" }
+    } finally {
+      Remove-Item $pwFile -Force -ErrorAction SilentlyContinue
+    }
+    Add-Content -Path (Join-Path $PgData "postgresql.conf") -Value @(
+      "",
+      "# NuHealth",
+      "listen_addresses = '127.0.0.1'",
+      "port = $PgPort",
+      "logging_collector = on",
+      "log_rotation_size = 10MB",
+      "log_truncate_on_rotation = on",
+      "log_filename = 'postgres-%a.log'"
+    )
+  }
+
+  # El servicio se registra de nuevo en cada instalacion: asi apunta siempre a los programas recien copiados.
+  if (Get-Service -Name $PgService -ErrorAction SilentlyContinue) {
+    Stop-Service -Name $PgService -Force -ErrorAction SilentlyContinue
+    & (Join-Path $PgBin "pg_ctl.exe") unregister -N $PgService | Out-Null
+  }
+  & (Join-Path $PgBin "pg_ctl.exe") register -N $PgService -D $PgData -S auto -w | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "No se pudo registrar el servicio de PostgreSQL (codigo $LASTEXITCODE)" }
+  & sc.exe description $PgService "Base de datos de NuHealth." | Out-Null
+  & sc.exe failure $PgService reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
+  Start-Service -Name $PgService
+
+  $env:PGPASSWORD = $PgPassword
+  $ready = $false
+  foreach ($i in 1..60) {
+    & (Join-Path $PgBin "pg_isready.exe") -h 127.0.0.1 -p $PgPort -q
+    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+    Start-Sleep -Seconds 1
+  }
+  if (-not $ready) { throw "PostgreSQL no respondio. Revisa $PgData\log" }
+  $exists = & (Join-Path $PgBin "psql.exe") -h 127.0.0.1 -p $PgPort -U nuhealth -d postgres -tAc "select 1 from pg_database where datname = 'nuhealth'"
+  if ("$exists".Trim() -ne "1") {
+    & (Join-Path $PgBin "createdb.exe") -h 127.0.0.1 -p $PgPort -U nuhealth -E UTF8 nuhealth
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo crear la base de datos (codigo $LASTEXITCODE)" }
+  }
+  $env:PGPASSWORD = $null
+  $DatabaseUrl = "postgres://nuhealth:$PgPassword@127.0.0.1:$PgPort/nuhealth"
+  Write-Output "PostgreSQL funcionando como servicio ($PgService)."
+}
+
+# 3. Configuracion del servidor. Va en la carpeta de datos (cerrada), porque incluye la clave de la base.
 $env_lines = @(
   "PORT=$Port",
   "NUHEALTH_HTTPS_PORT=$HttpsPort",
   "NUHEALTH_DATA_DIR=$($DataDir -replace '\\', '/')",
   "NUHEALTH_LOG_FILE=$((Join-Path $DataDir 'servidor.log') -replace '\\', '/')"
 )
-[System.IO.File]::WriteAllLines((Join-Path $Dir ".env"), $env_lines, (New-Object System.Text.UTF8Encoding $false))
+if ($DatabaseUrl) { $env_lines += "DATABASE_URL=$DatabaseUrl" }
+[System.IO.File]::WriteAllLines((Join-Path $DataDir ".env"), $env_lines, (New-Object System.Text.UTF8Encoding $false))
+Remove-Item (Join-Path $Dir ".env") -Force -ErrorAction SilentlyContinue
 
-# 3. Arranque automatico con el equipo, como cuenta del sistema.
-$existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-if ($existing) {
-  Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-  Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Node } | Stop-Process -Force -ErrorAction SilentlyContinue
-}
-$action = New-ScheduledTaskAction -Execute $Node -Argument "`"$Entry`"" -WorkingDirectory $Dir
+# 4. Arranque automatico con el equipo, como cuenta del sistema. Trabaja desde la carpeta de datos, donde esta su configuracion.
+$action = New-ScheduledTaskAction -Execute $Node -Argument "`"$Entry`"" -WorkingDirectory $DataDir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
   -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-  -Description "Servidor local de NuHealth: base de datos y acceso desde los equipos de la clinica." -Force | Out-Null
+  -Description "Servidor local de NuHealth: acceso desde los equipos de la clinica." -Force | Out-Null
 
-# 4. Cortafuegos: solo en redes privadas o de dominio. En una red marcada como publica, Windows seguira bloqueando.
+# 5. Cortafuegos: solo en redes privadas o de dominio. En una red marcada como publica, Windows seguira bloqueando.
 try {
   Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   New-NetFirewallRule -DisplayName $RuleName -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port, $HttpsPort `
@@ -60,9 +132,9 @@ try {
   Write-Output "Aviso: no se pudo configurar el cortafuegos: $($_.Exception.Message)"
 }
 
-# 5. Arranca ahora y espera a que responda.
+# 6. Arranca ahora y espera a que responda.
 Start-ScheduledTask -TaskName $TaskName
-$deadline = (Get-Date).AddSeconds(120)
+$deadline = (Get-Date).AddSeconds(180)
 while ((Get-Date) -lt $deadline) {
   try {
     $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3

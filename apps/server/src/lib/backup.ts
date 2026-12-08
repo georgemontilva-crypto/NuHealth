@@ -273,6 +273,8 @@ export async function restoreBackup(
   bytes: Buffer,
   recoveryKey: string,
   dataDir?: string,
+  /** `sameInstall`: los datos vuelven al mismo equipo (cambio de motor de base de datos), así que no empieza un periodo de prueba nuevo. */
+  options: { sameInstall?: boolean } = {},
 ): Promise<BackupHeader> {
   const { db } = database;
   // Se valida todo el archivo antes de tocar la base.
@@ -325,6 +327,10 @@ export async function restoreBackup(
   await database.migrate();
 
   await db.transaction(async (tx) => {
+    if (options.sameInstall) {
+      await audit(tx, { action: "system.engine_migrated", detail: { to: database.engine } });
+      return;
+    }
     // El equipo es nuevo: empieza un periodo de prueba mientras se emite la licencia para este equipo.
     const now = new Date().toISOString();
     await setSetting(tx, "install", { installedAt: now, lastSeenAt: now });

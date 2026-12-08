@@ -9,6 +9,8 @@
   Pop $0
   nsExec::ExecToLog 'schtasks.exe /End /TN "NuHealth Servidor"'
   Pop $0
+  nsExec::ExecToLog 'net.exe stop NuHealthPostgres'
+  Pop $0
   nsExec::ExecToLog `${NUHEALTH_PS} -Command "Get-Process node -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '*\servidor\node.exe' } | Stop-Process -Force -ErrorAction SilentlyContinue"`
   Pop $0
   Sleep 1500

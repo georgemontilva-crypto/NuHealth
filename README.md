@@ -91,7 +91,7 @@ packages/
 ## Base de datos
 
 - Las migraciones están en `apps/server/drizzle` y se aplican solas al arrancar el servidor.
-- Para usar un PostgreSQL instalado, copia `apps/server/.env.example` como `apps/server/.env` y define `DATABASE_URL`.
+- El instalador de Windows ya trae PostgreSQL y lo configura solo. Para desarrollar contra un PostgreSQL instalado, copia `apps/server/.env.example` como `apps/server/.env` y define `DATABASE_URL`.
 - Después de cambiar `apps/server/src/db/schema.ts`, genera la migración con `npm run db:generate -w @nuhealth/server`.
 
 ## Conexión segura
@@ -214,9 +214,10 @@ Sin `DATABASE_URL` el servidor usa la base embebida dentro del contenedor y los 
 
 El instalador deja todo funcionando en la computadora que hará de servidor de la clínica, sin abrir PowerShell ni instalar nada más:
 
-- Copia la app, el servidor, la base de datos embebida y el programa que lo ejecuta.
+- Copia la app, el servidor, el programa que lo ejecuta y **PostgreSQL completo**, que queda instalado como servicio de Windows (`NuHealthPostgres`). Es la base de datos que se usa en una clínica: aguanta apagones y varios equipos a la vez. Escucha solo en la propia computadora.
+- Si la instalación anterior usaba la base embebida, al arrancar pasa todos los datos a PostgreSQL, comprueba que no falte nada y conserva la base anterior con otro nombre.
 - Registra el servidor para que **arranque solo al encender el equipo** (sin que nadie inicie sesión) y se levante de nuevo si se cae. Es la tarea programada "NuHealth Servidor", que corre con la cuenta del sistema.
-- Guarda los datos en `C:\ProgramData\NuHealth`, accesibles solo para el sistema y los administradores del equipo. Los mensajes del servidor quedan en `servidor.log` dentro de esa carpeta.
+- Guarda los datos en `C:\ProgramData\NuHealth`, accesibles solo para el sistema y los administradores del equipo. Ahí está también la configuración del servidor, que incluye la clave de la base. Los mensajes del servidor quedan en `servidor.log` dentro de esa carpeta.
 - Abre en el cortafuegos los puertos 4400 y 4443 para redes privadas. Si la red de la clínica está marcada como pública en Windows, hay que marcarla como privada para que entren los demás equipos.
 - Instalar una versión nueva encima actualiza el programa y conserva los datos. Desinstalar detiene el servidor y **no borra los datos**.
 

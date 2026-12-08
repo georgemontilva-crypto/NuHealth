@@ -5,6 +5,7 @@ import { createApp } from "./app";
 import { config } from "./config";
 import { openDatabase } from "./db/client";
 import { users } from "./db/schema";
+import { adoptEmbeddedData } from "./lib/adoptEmbedded";
 import { preUpdateBackup, startBackupScheduler } from "./lib/backup";
 import { computeServerId } from "./lib/license";
 import { logToFile } from "./lib/logfile";
@@ -21,7 +22,25 @@ function lanAddresses(): string[] {
 
 if (process.env.NUHEALTH_LOG_FILE) logToFile(process.env.NUHEALTH_LOG_FILE);
 
-const database = await openDatabase({
+/**
+ * Al encender el equipo, el servidor puede arrancar antes de que PostgreSQL termine de levantar.
+ * Se espera hasta dos minutos en vez de darse por vencido.
+ */
+async function openWhenReady(options: Parameters<typeof openDatabase>[0]) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await openDatabase(options);
+    } catch (error) {
+      const text = `${(error as { code?: string }).code ?? ""} ${error instanceof Error ? error.message : ""}`;
+      const waiting = Boolean(options.databaseUrl) && /ECONNREFUSED|ECONNRESET|57P03|starting up|ETIMEDOUT/.test(text);
+      if (!waiting || attempt >= 60) throw error;
+      if (attempt === 1) console.log("  Esperando a que PostgreSQL termine de arrancar...");
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+}
+
+const database = await openWhenReady({
   databaseUrl: config.databaseUrl,
   dataDir: config.dataDir,
   // Al instalar una versión nueva, antes de cambiar nada en la base se guarda un respaldo de cómo estaba.
@@ -30,6 +49,14 @@ const database = await openDatabase({
     console.log(file ? `  Respaldo previo a la actualización: ${file}` : "  AVISO: se actualiza sin respaldo previo porque los respaldos no están activados.");
   },
 });
+// Instalación que venía con la base embebida y ahora tiene PostgreSQL completo: se pasan los datos.
+try {
+  const adopted = await adoptEmbeddedData(database, config.dataDir);
+  if (adopted.moved) console.log(`  Datos pasados a PostgreSQL completo (${adopted.rows} registros). La base anterior quedó en ${adopted.kept}`);
+} catch (error) {
+  console.error("No se pudieron pasar los datos de la base embebida a PostgreSQL:", error);
+  process.exit(1);
+}
 const serverId = computeServerId(config.dataDir);
 let tls: TlsMaterial | null = null;
 if (config.tls) {

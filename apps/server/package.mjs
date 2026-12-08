@@ -63,7 +63,31 @@ if (!existsSync(path.join(ui, "index.html"))) throw new Error("Falta la interfaz
 cpSync(ui, path.join(out, "ui"), { recursive: true });
 if (existsSync(path.join(here, "license-public.pem"))) cpSync(path.join(here, "license-public.pem"), path.join(out, "license-public.pem"));
 
-// 4. Scripts de instalación y el programa que ejecuta el servidor.
+// 4. PostgreSQL completo (solo Windows): el instalador lo deja como servicio para que la clínica no
+//    dependa de la base embebida. Se toma de una instalación oficial de PostgreSQL en esta máquina
+//    (variable NUHEALTH_PG_DIR, o PGROOT en las máquinas de GitHub).
+if (process.platform === "win32") {
+  const pgRoot = process.env.NUHEALTH_PG_DIR ?? process.env.PGROOT;
+  if (pgRoot && existsSync(path.join(pgRoot, "bin", "postgres.exe"))) {
+    const pgOut = path.join(out, "pgsql");
+    const skip = /\.(pdb|lib)$|stackbuilder|pgbench|pg_regress|ecpg/i;
+    for (const part of ["bin", "lib", "share"]) {
+      cpSync(path.join(pgRoot, part), path.join(pgOut, part), { recursive: true, filter: (source) => !skip.test(source) && !/[\\/]share[\\/]doc/.test(source) });
+    }
+    // Bibliotecas de Visual C++ junto a los programas: así arranca aunque el equipo no las tenga instaladas.
+    const system32 = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+    for (const dll of ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"]) {
+      if (existsSync(path.join(system32, dll)) && !existsSync(path.join(pgOut, "bin", dll))) cpSync(path.join(system32, dll), path.join(pgOut, "bin", dll));
+    }
+    console.log(`PostgreSQL incluido desde ${pgRoot}`);
+  } else if (process.env.NUHEALTH_REQUIRE_PG) {
+    throw new Error("No se encontró PostgreSQL para incluir en el instalador (define NUHEALTH_PG_DIR).");
+  } else {
+    console.log("Aviso: no se encontró PostgreSQL; el instalador usará la base embebida.");
+  }
+}
+
+// 5. Scripts de instalación y el programa que ejecuta el servidor.
 cpSync(path.join(here, "windows"), out, { recursive: true });
 cpSync(process.execPath, path.join(out, process.platform === "win32" ? "node.exe" : "node"));
 writeFileSync(path.join(out, "package.json"), JSON.stringify({ name: "nuhealth-servidor", private: true, type: "module" }, null, 2));
