@@ -50,7 +50,7 @@ npm install
 npm run dev
 ```
 
-Luego abre <http://localhost:5173> en el navegador. La primera vez pide el nombre de la clínica y crea la cuenta del administrador.
+Luego abre <http://localhost:5173> en el navegador. La primera vez pide el nombre de la clínica y crea la cuenta del administrador. Si esa configuración se hace desde otro equipo y no desde la computadora del servidor, pide además el código de instalación que el servidor muestra al arrancar.
 
 Para detenerlo, presiona `Ctrl + C` en PowerShell.
 
@@ -180,7 +180,7 @@ Al importar el repositorio, Railway crea dos servicios: `@nuhealth/server` y `@n
 4. **Disco persistente (recomendado):** clic derecho sobre `@nuhealth/server` → Attach Volume → Mount path `/data`. Luego agrega otra variable: nombre `NUHEALTH_DATA_DIR`, valor `/data`. Ahí se guardan la clave y los archivos de respaldo.
 5. **Aplica los cambios:** botón Deploy.
 6. **Dirección pública:** `@nuhealth/server` → Settings → Networking → Generate Domain.
-7. **Configura la clínica de inmediato:** abre la dirección y crea el administrador. Hasta que exista, cualquiera que tenga la dirección puede crearlo.
+7. **Configura la clínica:** abre la dirección y crea el administrador. Te pedirá el **código de instalación**, que aparece en los registros del servicio (Deployments → View Logs): sin ese código nadie más puede crear al administrador.
 
 Sin `DATABASE_URL` el servidor usa la base embebida dentro del contenedor y los datos se pierden en cada despliegue.
 
@@ -212,6 +212,11 @@ Para compilar la app en tu PC necesitas además [Rust](https://rustup.rs) y las 
 ```powershell
 npm run tauri -- dev
 ```
+
+## Antes de usarlo con pacientes
+
+- [`docs/revision-legal.md`](docs/revision-legal.md): el temario para revisar con un abogado o asesor sanitario del país.
+- [`docs/piloto.md`](docs/piloto.md): el guion de la prueba piloto en una clínica.
 
 ## Seguridad: lo que ya está y lo que falta
 

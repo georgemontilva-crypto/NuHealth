@@ -7,6 +7,7 @@ import type { Database } from "./db/client";
 import { auditNow } from "./lib/audit";
 import { BackupError, backupPath, effectiveBackupDir, getBackupSettings, restoreBackup } from "./lib/backup";
 import { resolveSession } from "./lib/sessions";
+import { checkSetupCode, clearSetupCode } from "./lib/setupCode";
 import type { TlsMaterial } from "./lib/tls";
 import { certificatePage } from "./lib/tlsPage";
 import { findUiDir } from "./paths";
@@ -104,9 +105,16 @@ export function createApp(database: Database, config: Config, serverId: string, 
       res.status(400).json({ error: "No se recibió ningún archivo de respaldo." });
       return;
     }
+    // Igual que la configuración inicial: desde otro equipo se pide el código de instalación.
+    const local = isLoopback(req.socket.remoteAddress) && !req.headers["x-forwarded-for"];
+    if (!local && !(await checkSetupCode(config.dataDir, String(req.headers["x-setup-code"] ?? "")))) {
+      res.status(403).json({ error: "El código de instalación no es correcto. Está en la ventana o el registro del servidor." });
+      return;
+    }
     restoring = true;
     try {
       const header = await restoreBackup(database, req.body, String(req.headers["x-recovery-key"] ?? ""), config.dataDir);
+      clearSetupCode(config.dataDir);
       res.json({ ok: true, clinic: header.clinic, createdAt: header.createdAt });
     } catch (error) {
       if (error instanceof BackupError) {

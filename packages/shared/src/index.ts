@@ -126,6 +126,8 @@ export const setupInput = z.object({
   fullName: fullNameSchema,
   username: usernameSchema,
   password: passwordSchema,
+  /** Código de instalación: se pide cuando la configuración se hace desde otro equipo que no es el servidor. */
+  setupCode: z.string().trim().max(20).optional(),
 });
 export type SetupInput = z.infer<typeof setupInput>;
 
@@ -522,4 +524,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.discharged": "Egreso de hospitalización",
 };
 
-export const APP_VERSION = "0.13.0";
+export const APP_VERSION = "0.14.0";

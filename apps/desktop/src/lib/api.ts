@@ -151,12 +151,12 @@ export async function downloadBackup(name: string): Promise<void> {
 }
 
 /** Restaura un respaldo en una instalación nueva. */
-export async function restoreFromFile(file: File, recoveryKey: string): Promise<{ clinic: string | null; createdAt: string }> {
+export async function restoreFromFile(file: File, recoveryKey: string, setupCode = ""): Promise<{ clinic: string | null; createdAt: string }> {
   let response: Response;
   try {
     response = await fetch(`${getServerUrl()}/api/restore`, {
       method: "POST",
-      headers: { "content-type": "application/octet-stream", "x-recovery-key": recoveryKey.trim() },
+      headers: { "content-type": "application/octet-stream", "x-recovery-key": recoveryKey.trim(), "x-setup-code": setupCode.trim() },
       body: file,
     });
   } catch {

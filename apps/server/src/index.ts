@@ -4,9 +4,11 @@ import { APP_VERSION } from "@nuhealth/shared";
 import { createApp } from "./app";
 import { config } from "./config";
 import { openDatabase } from "./db/client";
+import { users } from "./db/schema";
 import { startBackupScheduler } from "./lib/backup";
 import { computeServerId } from "./lib/license";
 import { logToFile } from "./lib/logfile";
+import { setupCode } from "./lib/setupCode";
 import { ensureTls, type TlsMaterial } from "./lib/tls";
 import { findUiDir } from "./paths";
 
@@ -33,6 +35,9 @@ if (config.tls) {
 const app = createApp(database, config, serverId, tls);
 const stopBackups = startBackupScheduler(database, config.dataDir);
 
+const [firstUser] = await database.db.select({ id: users.id }).from(users).limit(1);
+const pendingSetupCode = firstUser ? null : setupCode(config.dataDir);
+
 const server = app.listen(config.port, config.host, () => {
   console.log(`\nNuHealth ${APP_VERSION} · servidor local`);
   console.log(`  Base de datos: ${database.engine === "postgres" ? "PostgreSQL" : `PostgreSQL embebido (${config.dataDir})`}`);
@@ -46,6 +51,7 @@ const server = app.listen(config.port, config.host, () => {
     const first = lanAddresses()[0] ?? "localhost";
     console.log(`  Certificado:   http://${first}:${config.port}/certificado  (instalarlo una vez en cada equipo)`);
   }
+  if (pendingSetupCode) console.log(`  Sin configurar. Código de instalación (para configurar desde otro equipo): ${pendingSetupCode}`);
   if (!findUiDir()) console.log("  Interfaz:      en desarrollo se abre en http://localhost:5173");
   console.log("");
 });

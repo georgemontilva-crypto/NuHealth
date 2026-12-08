@@ -5,6 +5,7 @@ import { clinic, users } from "../db/schema";
 import { audit } from "../lib/audit";
 import { cachedDiskProtection } from "../lib/disk";
 import { secretsProtection } from "../lib/secrets";
+import { checkSetupCode, clearSetupCode } from "../lib/setupCode";
 import { hashPassword } from "../lib/security";
 import { createSession } from "../lib/sessions";
 import { authedProcedure, publicProcedure, router, withPermission } from "../trpc";
@@ -14,8 +15,11 @@ export const systemRouter = router({
   status: publicProcedure.query(async ({ ctx }) => {
     const [row] = await ctx.db.select({ n: count() }).from(users);
     const [c] = await ctx.db.select({ name: clinic.name }).from(clinic).limit(1);
+    const initialized = (row?.n ?? 0) > 0;
     return {
-      initialized: (row?.n ?? 0) > 0,
+      initialized,
+      /** La configuración inicial desde este equipo pide el código de instalación. */
+      needsSetupCode: !initialized && ctx.connection !== undefined && !ctx.connection.local,
       clinicName: c?.name ?? null,
       version: APP_VERSION,
       engine: ctx.engine,
@@ -42,8 +46,15 @@ export const systemRouter = router({
 
   /** Configuración inicial: crea la clínica y el primer administrador. Solo funciona una vez. */
   setup: publicProcedure.input(setupInput).mutation(async ({ ctx, input }) => {
+    // Desde la computadora del servidor no se pide código; desde cualquier otro lugar, sí.
+    if (ctx.connection && !ctx.connection.local) {
+      const [existing] = await ctx.db.select({ n: count() }).from(users);
+      if ((existing?.n ?? 0) === 0 && !(await checkSetupCode(ctx.config.dataDir, input.setupCode))) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "El código de instalación no es correcto. Está en la ventana o el registro del servidor." });
+      }
+    }
     const passwordHash = await hashPassword(input.password);
-    return ctx.db.transaction(async (tx) => {
+    const result = await ctx.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(727002)`);
       const [row] = await tx.select({ n: count() }).from(users);
       if ((row?.n ?? 0) > 0) {
@@ -71,5 +82,7 @@ export const systemRouter = router({
       const token = await createSession(tx, ctx.config, admin.id);
       return { token };
     });
+    clearSetupCode(ctx.config.dataDir);
+    return result;
   }),
 });

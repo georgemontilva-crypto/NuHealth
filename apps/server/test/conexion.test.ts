@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp, isLoopback } from "../src/app";
+import { setupCode } from "../src/lib/setupCode";
 import { ensureTls, type TlsMaterial } from "../src/lib/tls";
 import { makeEnv, setupClinic, type TestEnv } from "./helpers";
 
@@ -129,6 +130,62 @@ describe("conexión del servidor", () => {
     };
     expect(await call(true)).toMatchObject({ secure: true, local: true, tls: { fingerprint: tls.fingerprint, httpsPort: securePort } });
     expect(await call(false)).toMatchObject({ secure: false, local: true });
+  });
+
+  it.runIf(lan)("la configuración inicial desde otro equipo pide el código de instalación; en el servidor, no", async () => {
+    const fresh = await makeEnv();
+    const app = createApp(fresh.database, fresh.config, fresh.serverId);
+    const server = http.createServer(app).listen(0, "0.0.0.0");
+    await new Promise((r) => server.once("listening", r));
+    const port = (server.address() as AddressInfo).port;
+    const setup = (host: string, extra: object, username = "admin") =>
+      request(
+        { host, port, path: "/trpc/system.setup", method: "POST", headers: { "content-type": "application/json" } },
+        JSON.stringify({ json: { clinicName: "Clínica Demo", fullName: "Ana Pérez", username, password: "ClaveSegura2026", ...extra } }),
+      );
+    const status = async (host: string) => JSON.parse((await request({ host, port, path: "/trpc/system.status" })).body).result.data.json;
+    try {
+      expect((await status(lan!)).needsSetupCode).toBe(true);
+      expect((await status("127.0.0.1")).needsSetupCode).toBe(false);
+
+      const without = await setup(lan!, {});
+      expect(without.status).toBe(403);
+      expect(without.body).toContain("código de instalación");
+      expect((await setup(lan!, { setupCode: "AAAA-AAAA" })).status).toBe(403);
+      expect((await status(lan!)).initialized).toBe(false);
+
+      // Con el código que solo ve quien tiene acceso al servidor, sí. No importan guiones ni mayúsculas.
+      const code = setupCode(fresh.dataDir);
+      expect(code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+      expect(setupCode(fresh.dataDir)).toBe(code);
+      const ok = await setup(lan!, { setupCode: code.toLowerCase().replace("-", " ") });
+      expect(ok.status).toBe(200);
+      expect((await status(lan!)).needsSetupCode).toBe(false);
+      // Ya configurada, el código se descarta.
+      expect(fs.existsSync(path.join(fresh.dataDir, "codigo-de-instalacion.txt"))).toBe(false);
+
+      // Tampoco se restaura un respaldo desde otro equipo sin el código (aquí además ya hay usuarios).
+      const restore = await request({ host: lan!, port, path: "/api/restore", method: "POST", headers: { "content-type": "application/octet-stream" } }, "x");
+      expect(restore.status).toBe(403);
+    } finally {
+      server.close();
+      await fresh.close();
+    }
+
+    // Desde la propia computadora del servidor no se pide.
+    const local = await makeEnv();
+    const localServer = http.createServer(createApp(local.database, local.config, local.serverId)).listen(0, "127.0.0.1");
+    await new Promise((r) => localServer.once("listening", r));
+    try {
+      const res = await request(
+        { host: "127.0.0.1", port: (localServer.address() as AddressInfo).port, path: "/trpc/system.setup", method: "POST", headers: { "content-type": "application/json" } },
+        JSON.stringify({ json: { clinicName: "Clínica Demo", fullName: "Ana Pérez", username: "admin", password: "ClaveSegura2026" } }),
+      );
+      expect(res.status).toBe(200);
+    } finally {
+      localServer.close();
+      await local.close();
+    }
   });
 
   it("sin certificado el servidor funciona como antes", async () => {

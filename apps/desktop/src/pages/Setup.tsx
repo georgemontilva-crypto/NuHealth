@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleCheck, Upload } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { setupInput } from "@nuhealth/shared";
@@ -11,7 +11,7 @@ import { formatBytes } from "../lib/format";
 type Mode = "nueva" | "restaurar";
 
 /** Clínica nueva: nombre de la clínica y cuenta del administrador. */
-function NewClinic() {
+function NewClinic({ code }: { code: string }) {
   const trpc = useTRPC();
   const [form, setForm] = useState({ clinicName: "", fullName: "", username: "", password: "", confirm: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -47,7 +47,7 @@ function NewClinic() {
     }
     if (form.password !== form.confirm) next.confirm = "Las contraseñas no coinciden";
     setErrors(next);
-    if (parsed.success && Object.keys(next).length === 0) setup.mutate(parsed.data);
+    if (parsed.success && Object.keys(next).length === 0) setup.mutate({ ...parsed.data, setupCode: code });
     else setAttempt((n) => n + 1);
   };
 
@@ -78,14 +78,14 @@ function NewClinic() {
 }
 
 /** Equipo nuevo con datos anteriores: archivo de respaldo y clave de recuperación. */
-function Restore() {
+function Restore({ code }: { code: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [key, setKey] = useState("");
   const restore = useMutation({
     mutationFn: () => {
       if (!file) throw new Error("Elige el archivo de respaldo (.nhbak).");
-      return restoreFromFile(file, key);
+      return restoreFromFile(file, key, code);
     },
   });
 
@@ -160,7 +160,10 @@ function Restore() {
 
 /** Primera vez que se abre el sistema. */
 export default function Setup() {
+  const trpc = useTRPC();
   const [mode, setMode] = useState<Mode>("nueva");
+  const [code, setCode] = useState("");
+  const status = useQuery(trpc.system.status.queryOptions());
   return (
     <AuthLayout
       title={mode === "nueva" ? "Configura tu clínica" : "Restaurar un respaldo"}
@@ -180,7 +183,14 @@ export default function Setup() {
           ]}
         />
       </div>
-      {mode === "nueva" ? <NewClinic /> : <Restore />}
+      {status.data?.needsSetupCode ? (
+        <div className="mb-4">
+          <Field label="Código de instalación" hint="Estás configurando desde otro equipo. El código aparece en la ventana o el registro del servidor (servidor.log).">
+            <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX" maxLength={12} autoComplete="off" autoCapitalize="characters" spellCheck={false} className="tabular" />
+          </Field>
+        </div>
+      ) : null}
+      {mode === "nueva" ? <NewClinic code={code} /> : <Restore code={code} />}
     </AuthLayout>
   );
 }
