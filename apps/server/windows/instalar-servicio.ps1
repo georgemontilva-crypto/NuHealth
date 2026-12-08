@@ -28,9 +28,28 @@ if (-not (Test-Path $Node) -or -not (Test-Path $Entry)) {
   exit 2
 }
 
+# Ejecuta un programa y guarda todo lo que dice en el registro de instalacion. Devuelve su codigo de salida.
+function Invoke-Logged([string]$Exe, [string[]]$Arguments) {
+  $out = Join-Path $env:TEMP "nuhealth-out.txt"
+  $err = Join-Path $env:TEMP "nuhealth-err.txt"
+  $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+  $p = Start-Process -FilePath $Exe -ArgumentList $quoted -Wait -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  Add-Content -Path $Log -Value ("> " + (Split-Path $Exe -Leaf) + " (codigo " + $p.ExitCode + ")")
+  Get-Content $out, $err -ErrorAction SilentlyContinue | Add-Content -Path $Log
+  Remove-Item $out, $err -Force -ErrorAction SilentlyContinue
+  return $p.ExitCode
+}
+
 # 1. Carpeta de datos, cerrada a los usuarios comunes del equipo (S-1-5-18 = sistema, S-1-5-32-544 = administradores).
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 & icacls $DataDir /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+$Log = Join-Path $DataDir "instalacion.log"
+Add-Content -Path $Log -Value ("`n=== Instalacion " + (Get-Date -Format s) + " ===")
+trap {
+  Add-Content -Path $Log -Value ("ERROR: " + $_.Exception.Message)
+  Write-Output ("Error: " + $_.Exception.Message)
+  exit 3
+}
 
 # Se detiene el servidor si ya estaba instalado (una actualizacion).
 if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
@@ -55,8 +74,8 @@ if (Test-Path (Join-Path $PgBin "postgres.exe")) {
     $pwFile = Join-Path $DataDir "pw.tmp"
     [System.IO.File]::WriteAllText($pwFile, $PgPassword, (New-Object System.Text.UTF8Encoding $false))
     try {
-      & (Join-Path $PgBin "initdb.exe") -D $PgData -U nuhealth -A scram-sha-256 "--pwfile=$pwFile" -E UTF8 --locale-provider=icu --icu-locale=es --locale=C | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw "initdb termino con codigo $LASTEXITCODE" }
+      $code = Invoke-Logged (Join-Path $PgBin "initdb.exe") @("-D", $PgData, "-U", "nuhealth", "-A", "scram-sha-256", "--pwfile=$pwFile", "-E", "UTF8", "--locale-provider=icu", "--icu-locale=es", "--locale=C")
+      if ($code -ne 0) { throw "initdb termino con codigo $code" }
     } finally {
       Remove-Item $pwFile -Force -ErrorAction SilentlyContinue
     }
@@ -75,10 +94,10 @@ if (Test-Path (Join-Path $PgBin "postgres.exe")) {
   # El servicio se registra de nuevo en cada instalacion: asi apunta siempre a los programas recien copiados.
   if (Get-Service -Name $PgService -ErrorAction SilentlyContinue) {
     Stop-Service -Name $PgService -Force -ErrorAction SilentlyContinue
-    & (Join-Path $PgBin "pg_ctl.exe") unregister -N $PgService | Out-Null
+    Invoke-Logged (Join-Path $PgBin "pg_ctl.exe") @("unregister", "-N", $PgService) | Out-Null
   }
-  & (Join-Path $PgBin "pg_ctl.exe") register -N $PgService -D $PgData -S auto -w | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "No se pudo registrar el servicio de PostgreSQL (codigo $LASTEXITCODE)" }
+  $code = Invoke-Logged (Join-Path $PgBin "pg_ctl.exe") @("register", "-N", $PgService, "-D", $PgData, "-S", "auto", "-w")
+  if ($code -ne 0) { throw "No se pudo registrar el servicio de PostgreSQL (codigo $code)" }
   & sc.exe description $PgService "Base de datos de NuHealth." | Out-Null
   & sc.exe failure $PgService reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
   Start-Service -Name $PgService
@@ -93,8 +112,8 @@ if (Test-Path (Join-Path $PgBin "postgres.exe")) {
   if (-not $ready) { throw "PostgreSQL no respondio. Revisa $PgData\log" }
   $exists = & (Join-Path $PgBin "psql.exe") -h 127.0.0.1 -p $PgPort -U nuhealth -d postgres -tAc "select 1 from pg_database where datname = 'nuhealth'"
   if ("$exists".Trim() -ne "1") {
-    & (Join-Path $PgBin "createdb.exe") -h 127.0.0.1 -p $PgPort -U nuhealth -E UTF8 nuhealth
-    if ($LASTEXITCODE -ne 0) { throw "No se pudo crear la base de datos (codigo $LASTEXITCODE)" }
+    $code = Invoke-Logged (Join-Path $PgBin "createdb.exe") @("-h", "127.0.0.1", "-p", "$PgPort", "-U", "nuhealth", "-E", "UTF8", "nuhealth")
+    if ($code -ne 0) { throw "No se pudo crear la base de datos (codigo $code)" }
   }
   $env:PGPASSWORD = $null
   $DatabaseUrl = "postgres://nuhealth:$PgPassword@127.0.0.1:$PgPort/nuhealth"

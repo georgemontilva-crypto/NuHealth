@@ -109,6 +109,7 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          Get-Content C:\ProgramData\NuHealth\instalacion.log -ErrorAction SilentlyContinue | Select-Object -Last 80
           Get-Content C:\ProgramData\NuHealth\servidor.log -ErrorAction SilentlyContinue | Select-Object -Last 60
           Get-ChildItem C:\ProgramData\NuHealth\postgres\log -ErrorAction SilentlyContinue | ForEach-Object { Write-Output "--- $($_.Name)"; Get-Content $_.FullName | Select-Object -Last 40 }
           Get-ChildItem C:\ProgramData\NuHealth -ErrorAction SilentlyContinue | Select-Object Name, Length | Format-Table
