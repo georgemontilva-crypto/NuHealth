@@ -72,6 +72,21 @@ export default function Shell() {
   const lic = license.data;
   const showNotice = lic && (lic.readOnly || lic.state === "gracia" || (lic.state === "prueba" && (lic.daysLeft ?? 0) <= 5));
 
+  // Aviso de respaldos para quien los administra: sin activar, atrasados o que no se pueden restaurar.
+  const backups = useQuery(trpc.backups.status.queryOptions(undefined, { enabled: can("backups.manage"), staleTime: 60_000, refetchInterval: 10 * 60_000 }));
+  const b = backups.data;
+  const backupNotice = !b
+    ? null
+    : !b.enabled
+      ? "Los respaldos no están activados. Si esta computadora se daña, se pierde toda la información."
+      : b.restoreTest?.error
+        ? "El último respaldo no se pudo restaurar en la prueba. Hasta resolverlo, no hay un respaldo confiable."
+        : b.overdue
+          ? `Han pasado más de ${b.overdueDays} días sin respaldo. Revisa que el disco de destino esté conectado.`
+          : b.lastError
+            ? "El último intento de respaldo falló."
+            : null;
+
   const onSearch = (e: FormEvent) => {
     e.preventDefault();
     navigate(`/pacientes?q=${encodeURIComponent(search.trim())}`);
@@ -176,6 +191,15 @@ export default function Shell() {
                   Ver licencia
                 </NavLink>
               ) : null}
+            </div>
+          ) : null}
+
+          {backupNotice ? (
+            <div role="status" className="mb-6 flex flex-col gap-3 rounded-card border-2 border-ink bg-surface px-5 py-4 text-[15px] font-medium sm:flex-row sm:items-center">
+              <p className="flex-1">{backupNotice}</p>
+              <NavLink to="/ajustes" className="inline-flex h-9 shrink-0 items-center justify-center rounded-full bg-invert px-4 text-[13px] font-medium text-on-invert">
+                Ver respaldos
+              </NavLink>
             </div>
           ) : null}
 

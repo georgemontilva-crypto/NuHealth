@@ -104,6 +104,7 @@ export default function BackupsCard({ className }: { className?: string }) {
     }),
   );
   const runNow = useMutation(trpc.backups.runNow.mutationOptions({ onSettled: refresh }));
+  const testRestore = useMutation(trpc.backups.testRestore.mutationOptions({ onSettled: refresh }));
   const configure = useMutation(trpc.backups.configure.mutationOptions({ onSuccess: refresh }));
 
   const saveConfig = (e: FormEvent) => {
@@ -168,9 +169,23 @@ export default function BackupsCard({ className }: { className?: string }) {
             {data.overdue ? <Notice>Han pasado más de {data.overdueDays} días sin respaldo. Revisa que el disco de destino esté conectado.</Notice> : null}
             {data.lastError ? <Notice>El último intento falló: {data.lastError}</Notice> : null}
             {runNow.isError ? <Notice>{errorMessage(runNow.error)}</Notice> : null}
+            {data.restoreTest?.error ? (
+              <Notice>
+                La prueba de restauración falló: {data.restoreTest.error}. Haz un respaldo nuevo y vuelve a probar; si sigue fallando, revisa el disco de destino.
+              </Notice>
+            ) : (
+              <p className="text-sm text-ink-2">
+                {data.restoreTest
+                  ? `Restauración probada ${timeAgo(data.restoreTest.at)}: el respaldo se abrió completo en una base de prueba.`
+                  : "La restauración todavía no se ha probado. Se prueba sola cada semana, o ahora con el botón."}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => runNow.mutate()} loading={runNow.isPending} icon={<HardDriveDownload className="size-[18px]" />}>
                 Respaldar ahora
+              </Button>
+              <Button variant="secondary" onClick={() => testRestore.mutate()} loading={testRestore.isPending} disabled={!data.lastAt}>
+                Probar restauración
               </Button>
               <Button variant="secondary" onClick={() => setRevealing(true)} icon={<KeyRound className="size-[18px]" />}>
                 Ver clave

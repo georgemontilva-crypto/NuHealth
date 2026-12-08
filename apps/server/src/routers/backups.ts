@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { backupConfigInput } from "@nuhealth/shared";
 import { users } from "../db/schema";
+import { openDatabase } from "../db/client";
 import { audit } from "../lib/audit";
 import {
   BackupError,
@@ -16,6 +17,7 @@ import {
   isOverdue,
   listBackups,
   readBackupKey,
+  testRestore,
 } from "../lib/backup";
 import { verifyPassword } from "../lib/security";
 import { setSetting } from "../lib/settings";
@@ -45,6 +47,7 @@ export const backupsRouter = router({
       lastAt: s.lastAt ? new Date(s.lastAt) : null,
       lastError: s.lastError,
       overdue: enabled && isOverdue(s),
+      restoreTest: s.restoreTestAt ? { at: new Date(s.restoreTestAt), file: s.restoreTestFile, error: s.restoreTestError } : null,
       overdueDays: OVERDUE_DAYS,
       files: (await listBackups(dir)).slice(0, 30),
     };
@@ -89,6 +92,9 @@ export const backupsRouter = router({
     });
     return { ok: true };
   }),
+
+  /** Restaura el último respaldo en una base temporal para comprobar que sirve. No toca los datos de la clínica. */
+  testRestore: manage.mutation(({ ctx }) => testRestore(ctx.database, ctx.config.dataDir, ctx.user, openDatabase)),
 
   runNow: manage.mutation(({ ctx }) => createBackupFile(ctx.database, ctx.config.dataDir, ctx.user).catch(asTrpcError)),
 });

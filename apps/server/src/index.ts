@@ -33,7 +33,7 @@ if (config.tls) {
   }
 }
 const app = createApp(database, config, serverId, tls);
-const stopBackups = startBackupScheduler(database, config.dataDir);
+const stopBackups = startBackupScheduler(database, config.dataDir, openDatabase);
 
 const [firstUser] = await database.db.select({ id: users.id }).from(users).limit(1);
 const pendingSetupCode = firstUser ? null : setupCode(config.dataDir);

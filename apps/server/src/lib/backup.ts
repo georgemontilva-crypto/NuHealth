@@ -138,7 +138,9 @@ async function existingTables(db: Db): Promise<Set<string>> {
 
 /** Arma el respaldo en memoria a partir de una lectura consistente de la base. */
 export async function buildBackup(database: Database, recoveryKey: string): Promise<{ header: BackupHeader; bytes: Buffer }> {
-  const lines: string[] = [];
+  // Los adjuntos pueden pesar mucho: se junta en bloques de bytes y no en una sola cadena de texto,
+  // que tiene un tamaño máximo.
+  const chunks: Buffer[] = [];
   const tables: Record<string, number> = {};
   let clinicName: string | null = null;
 
@@ -149,7 +151,7 @@ export async function buildBackup(database: Database, recoveryKey: string): Prom
         if (!present.has(table)) continue;
         const result = await tx.execute<{ j: string }>(sql`select row_to_json(t)::text as j from ${sql.identifier(table)} t`);
         tables[table] = result.rows.length;
-        for (const row of result.rows) lines.push(`${table}\t${row.j}`);
+        for (const row of result.rows) chunks.push(Buffer.from(`${table}\t${row.j}\n`, "utf8"));
       }
       const [c] = await tx.select({ name: clinic.name }).from(clinic).limit(1);
       clinicName = c?.name ?? null;
@@ -173,7 +175,7 @@ export async function buildBackup(database: Database, recoveryKey: string): Prom
 
   const cipher = createCipheriv("aes-256-gcm", deriveKey(recoveryKey, salt), iv);
   cipher.setAAD(head);
-  const body = Buffer.concat([cipher.update(gzipSync(Buffer.from(lines.join("\n"), "utf8"))), cipher.final()]);
+  const body = Buffer.concat([cipher.update(gzipSync(Buffer.concat(chunks))), cipher.final()]);
 
   return { header, bytes: Buffer.concat([head, body, cipher.getAuthTag()]) };
 }
@@ -220,7 +222,12 @@ export function parseBackup(bytes: Buffer, recoveryKey: string): ParsedBackup {
   }
 
   const rows = new Map<string, string[]>();
-  for (const line of plain.toString("utf8").split("\n")) {
+  // Renglón por renglón sobre los bytes: el contenido completo puede no caber en una sola cadena.
+  for (let start = 0; start < plain.length; ) {
+    let end = plain.indexOf(0x0a, start);
+    if (end < 0) end = plain.length;
+    const line = plain.toString("utf8", start, end);
+    start = end + 1;
     if (!line) continue;
     const tab = line.indexOf("\t");
     const table = line.slice(0, tab);
@@ -296,8 +303,16 @@ export async function restoreBackup(
   await db.transaction(async (tx) => {
     for (const table of BACKUP_TABLES) {
       const rows = backup.rows.get(table) ?? [];
-      for (let i = 0; i < rows.length; i += 500) {
-        const batch = `[${rows.slice(i, i + 500).join(",")}]`;
+      // Lotes de hasta 500 filas o unos 16 MB: una tabla con adjuntos no debe viajar en un solo envío.
+      for (let i = 0; i < rows.length; ) {
+        const group: string[] = [];
+        let size = 0;
+        while (i < rows.length && group.length < 500 && (group.length === 0 || size + rows[i]!.length <= 16 * 1024 * 1024)) {
+          size += rows[i]!.length;
+          group.push(rows[i]!);
+          i++;
+        }
+        const batch = `[${group.join(",")}]`;
         await tx.execute(
           sql`insert into ${sql.identifier(table)} select * from json_populate_recordset(null::${sql.identifier(table)}, ${batch}::json)`,
         );
@@ -340,6 +355,10 @@ export interface BackupSettings {
   lastFile: string | null;
   lastError: string | null;
   lastAttemptAt: string | null;
+  /** Última prueba de restauración: cuándo, sobre qué archivo y cómo salió. */
+  restoreTestAt: string | null;
+  restoreTestFile: string | null;
+  restoreTestError: string | null;
 }
 
 const DEFAULT_SETTINGS: BackupSettings = {
@@ -351,6 +370,9 @@ const DEFAULT_SETTINGS: BackupSettings = {
   lastFile: null,
   lastError: null,
   lastAttemptAt: null,
+  restoreTestAt: null,
+  restoreTestFile: null,
+  restoreTestError: null,
 };
 
 export async function getBackupSettings(db: Db): Promise<BackupSettings> {
@@ -477,6 +499,18 @@ export async function createBackupFile(
       dir,
     );
 
+    // Se vuelve a leer del disco y se descifra entero: un archivo que no abre no cuenta como respaldo.
+    try {
+      const written = await withDiskTimeout(fs.promises.readFile(path.join(dir, name)), dir);
+      const check = parseBackup(written, key);
+      for (const [table, expected] of Object.entries(check.header.tables)) {
+        if ((check.rows.get(table)?.length ?? 0) !== expected) throw new BackupError(`faltan datos de la tabla ${table}`);
+      }
+    } catch (error) {
+      await fs.promises.rm(path.join(dir, name), { force: true }).catch(() => undefined);
+      throw new BackupError(`El respaldo se escribió pero no se pudo volver a leer (${error instanceof Error ? error.message : "error"}). Revisa el disco de destino.`);
+    }
+
     for (const old of (await listBackups(dir)).slice(current.keep)) {
       await fs.promises.rm(path.join(dir, old.name), { force: true }).catch(() => undefined);
     }
@@ -506,6 +540,73 @@ export async function createBackupFile(
       .catch(() => undefined);
     throw error;
   }
+}
+
+/** Cada cuántos días se prueba sola la restauración del último respaldo. */
+export const RESTORE_TEST_DAYS = 7;
+
+export interface RestoreTest {
+  ok: boolean;
+  file: string | null;
+  /** Filas recuperadas en total. */
+  rows: number;
+  error: string | null;
+}
+
+/**
+ * Prueba de verdad que el último respaldo sirve: lo restaura completo en una base temporal en
+ * memoria (no toca los datos de la clínica) y cuenta que cada tabla tenga lo que el respaldo dice.
+ * Un respaldo que nunca se probó es una suposición.
+ */
+export async function testRestore(database: Database, dataDir: string, by: AuditEntry["user"] | null, open: (options: { memory: true }) => Promise<Database>): Promise<RestoreTest> {
+  const { db } = database;
+  const settings = await getBackupSettings(db);
+  const now = new Date();
+  let file: string | null = null;
+  let result: RestoreTest;
+  try {
+    const key = readBackupKey(dataDir);
+    if (!key) throw new BackupError("Los respaldos todavía no están activados.");
+    const dir = effectiveBackupDir(dataDir, settings);
+    const [latest] = await listBackups(dir);
+    if (!latest) throw new BackupError("No hay ningún respaldo en la carpeta de destino.");
+    file = latest.name;
+    const bytes = await withDiskTimeout(fs.promises.readFile(path.join(dir, latest.name)), dir);
+
+    const scratch = await open({ memory: true });
+    let rows = 0;
+    try {
+      const header = await restoreBackup(scratch, bytes, key);
+      for (const [table, expected] of Object.entries(header.tables)) {
+        const counted = await scratch.db.execute<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`);
+        const found = counted.rows[0]?.n ?? 0;
+        // La restauración agrega su propio rastro (una entrada de auditoría y un ajuste).
+        const extra = table === "audit_log" || table === "settings" ? 1 : 0;
+        if (found < expected || found > expected + extra) throw new BackupError(`la tabla ${table} tiene ${found} filas y el respaldo dice ${expected}`);
+        rows += expected;
+      }
+    } finally {
+      await scratch.close();
+    }
+    result = { ok: true, file, rows, error: null };
+  } catch (error) {
+    result = { ok: false, file, rows: 0, error: error instanceof Error ? error.message : "Error desconocido" };
+  }
+  await db
+    .transaction(async (tx) => {
+      const latestSettings = { ...DEFAULT_SETTINGS, ...((await getSetting<Partial<BackupSettings>>(tx, "backup")) ?? {}) };
+      await setSetting(tx, "backup", { ...latestSettings, restoreTestAt: now.toISOString(), restoreTestFile: result.file, restoreTestError: result.error });
+      await audit(tx, { user: by ?? undefined, action: "backup.restore_tested", detail: { file: result.file, ok: result.ok, ...(result.error ? { error: result.error } : { rows: result.rows }), automatic: !by } });
+    })
+    .catch(() => undefined);
+  return result;
+}
+
+/** Toca probar la restauración: nunca se ha probado, o la última prueba ya tiene más de una semana. */
+export function isRestoreTestDue(s: BackupSettings, now = new Date()): boolean {
+  if (!s.lastAt) return false;
+  if (!s.restoreTestAt) return true;
+  return now.getTime() - new Date(s.restoreTestAt).getTime() > RESTORE_TEST_DAYS * 86_400_000;
 }
 
 /** Días sin respaldo a partir de los cuales el sistema avisa. */
@@ -540,7 +641,7 @@ export async function runScheduledBackup(database: Database, dataDir: string, no
 }
 
 /** Revisa cada minuto si toca respaldar. Devuelve una función para detenerlo. */
-export function startBackupScheduler(database: Database, dataDir: string): () => void {
+export function startBackupScheduler(database: Database, dataDir: string, open?: (options: { memory: true }) => Promise<Database>): () => void {
   let running = false;
   const timer = setInterval(async () => {
     if (running) return;
@@ -548,6 +649,12 @@ export function startBackupScheduler(database: Database, dataDir: string): () =>
     try {
       const file = await runScheduledBackup(database, dataDir);
       if (file) console.log(`  Respaldo automático creado: ${file.name}`);
+      // Después del respaldo del día, una vez por semana se prueba que de verdad se puede restaurar.
+      if (open && readBackupKey(dataDir) && isRestoreTestDue(await getBackupSettings(database.db))) {
+        const test = await testRestore(database, dataDir, null, open);
+        if (test.ok) console.log(`  Prueba de restauración correcta: ${test.file}`);
+        else console.error(`  Prueba de restauración fallida: ${test.error}`);
+      }
     } catch (error) {
       console.error("  Respaldo automático fallido:", error instanceof Error ? error.message : error);
     } finally {

@@ -574,6 +574,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "backup.key_revealed": "Clave de recuperación consultada",
   "backup.downloaded": "Respaldo descargado",
   "backup.restored": "Sistema restaurado desde un respaldo",
+  "backup.restore_tested": "Prueba de restauración del respaldo",
   "license.installed": "Licencia instalada",
   "consultation.allergy_override": "Receta firmada con alerta de alergia",
   "pharmacy.allergy_override": "Despacho con alerta de alergia",
@@ -596,4 +597,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.16.0";
+export const APP_VERSION = "0.17.0";

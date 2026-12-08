@@ -112,9 +112,11 @@ describe("crear respaldos", () => {
   });
 
   it("el archivo no deja ver datos de pacientes ni de usuarios", () => {
-    const text = backupBytes.toString("latin1");
+    // La cabecera va sin cifrar y solo trae nombres de tablas y conteos; los datos van después, cifrados.
+    const { header, headLength } = readHeader(backupBytes);
+    const text = backupBytes.subarray(headLength).toString("latin1");
     for (const secret of ["González", "Gonz", "12345678", "argon2", "admin"]) expect(text).not.toContain(secret);
-    const { header } = readHeader(backupBytes);
+    expect(JSON.stringify(header)).not.toMatch(/González|12345678|argon2/);
     expect(header.clinic).toBe("Clínica Demo");
     expect(header.tables.patients).toBe(2);
     expect(header.schema).toEqual(schemaTags(migrationsFolder));
@@ -172,6 +174,9 @@ describe("respaldo automático", () => {
     lastFile: null,
     lastError: null,
     lastAttemptAt: null,
+    restoreTestAt: null,
+    restoreTestFile: null,
+    restoreTestError: null,
   };
   const at = (iso: string) => new Date(iso);
 
