@@ -61,6 +61,7 @@ export const PERMISSIONS = [
   "inpatient.manage",
   "documents.view",
   "documents.add",
+  "reports.view",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -77,7 +78,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   caja: ["patients.view", "agenda.view", "billing.view", "billing.charge"],
   laboratorio: ["patients.view", "lab.view", "lab.request", "lab.result", "lab.manage"],
   farmacia: ["patients.view", "pharmacy.view", "pharmacy.dispense", "pharmacy.manage"],
-  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view", "pharmacy.view", "inpatient.view", "documents.view"],
+  auditor: ["audit.view", "patients.view", "agenda.view", "billing.view", "pharmacy.view", "inpatient.view", "documents.view", "reports.view"],
 };
 
 export function can(role: Role, permission: Permission): boolean {
@@ -597,4 +598,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.17.0";
+export const APP_VERSION = "0.18.0";

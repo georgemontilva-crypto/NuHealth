@@ -5,7 +5,7 @@ import { createApp } from "./app";
 import { config } from "./config";
 import { openDatabase } from "./db/client";
 import { users } from "./db/schema";
-import { startBackupScheduler } from "./lib/backup";
+import { preUpdateBackup, startBackupScheduler } from "./lib/backup";
 import { computeServerId } from "./lib/license";
 import { logToFile } from "./lib/logfile";
 import { setupCode } from "./lib/setupCode";
@@ -21,7 +21,15 @@ function lanAddresses(): string[] {
 
 if (process.env.NUHEALTH_LOG_FILE) logToFile(process.env.NUHEALTH_LOG_FILE);
 
-const database = await openDatabase({ databaseUrl: config.databaseUrl, dataDir: config.dataDir });
+const database = await openDatabase({
+  databaseUrl: config.databaseUrl,
+  dataDir: config.dataDir,
+  // Al instalar una versión nueva, antes de cambiar nada en la base se guarda un respaldo de cómo estaba.
+  beforeUpdate: async (db, applied) => {
+    const file = await preUpdateBackup(db, config.dataDir, applied);
+    console.log(file ? `  Respaldo previo a la actualización: ${file}` : "  AVISO: se actualiza sin respaldo previo porque los respaldos no están activados.");
+  },
+});
 const serverId = computeServerId(config.dataDir);
 let tls: TlsMaterial | null = null;
 if (config.tls) {

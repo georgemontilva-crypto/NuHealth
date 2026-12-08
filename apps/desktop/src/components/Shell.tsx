@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { BedDouble, CalendarDays, FlaskConical, LayoutGrid, Pill, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
+import { BedDouble, CalendarDays, ChartNoAxesColumn, FlaskConical, LayoutGrid, Pill, LogOut, Moon, Search, Settings, ShieldCheck, Sun, UserCog, UsersRound, Wallet, type LucideIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { ROLE_LABELS, type Permission } from "@nuhealth/shared";
@@ -31,6 +31,7 @@ const NAV: NavItem[] = [
   { to: "/laboratorio", label: "Laboratorio", icon: FlaskConical, permission: "lab.view", yields: true },
   { to: "/farmacia", label: "Farmacia", icon: Pill, permission: "pharmacy.view", yields: true },
   { to: "/hospitalizacion", label: "Hospitalización", icon: BedDouble, permission: "inpatient.view", yields: true },
+  { to: "/reportes", label: "Reportes", icon: ChartNoAxesColumn, permission: "reports.view", desktopOnly: true },
   { to: "/usuarios", label: "Usuarios", icon: UserCog, permission: "users.manage", desktopOnly: true },
   { to: "/auditoria", label: "Auditoría", icon: ShieldCheck, permission: "audit.view", desktopOnly: true },
   { to: "/ajustes", label: "Ajustes", icon: Settings },
@@ -100,7 +101,7 @@ export default function Shell() {
         <NavLink to="/" aria-label="NuHealth, ir al inicio" className="mb-8 rounded-2xl p-1">
           <LogoMark className="h-9" />
         </NavLink>
-        <nav aria-label="Principal" className="flex flex-1 flex-col items-center gap-3">
+        <nav aria-label="Principal" className="flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto px-2 [scrollbar-width:none]">
           {items.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}

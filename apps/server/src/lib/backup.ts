@@ -137,7 +137,7 @@ async function existingTables(db: Db): Promise<Set<string>> {
 }
 
 /** Arma el respaldo en memoria a partir de una lectura consistente de la base. */
-export async function buildBackup(database: Database, recoveryKey: string): Promise<{ header: BackupHeader; bytes: Buffer }> {
+export async function buildBackup(database: Database, recoveryKey: string, schema: string[] = schemaTags(database.migrationsFolder)): Promise<{ header: BackupHeader; bytes: Buffer }> {
   // Los adjuntos pueden pesar mucho: se junta en bloques de bytes y no en una sola cadena de texto,
   // que tiene un tamaño máximo.
   const chunks: Buffer[] = [];
@@ -166,7 +166,7 @@ export async function buildBackup(database: Database, recoveryKey: string): Prom
     app: APP_VERSION,
     createdAt: new Date().toISOString(),
     clinic: clinicName,
-    schema: schemaTags(database.migrationsFolder),
+    schema,
     tables,
     salt: salt.toString("base64"),
     iv: iv.toString("base64"),
@@ -540,6 +540,26 @@ export async function createBackupFile(
       .catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * Respaldo previo a una actualización: se hace con la base todavía en la versión anterior, antes de
+ * aplicar ninguna migración. Si la versión nueva diera problemas, este archivo devuelve la clínica
+ * al punto exacto en que estaba. Devuelve el nombre del archivo, o null si los respaldos no están activados.
+ */
+export async function preUpdateBackup(database: Database, dataDir: string, applied: number): Promise<string | null> {
+  const key = readBackupKey(dataDir);
+  if (!key) return null;
+  const tables = await existingTables(database.db);
+  // La tabla de ajustes llegó en la segunda versión: sin ella se usa la carpeta por defecto.
+  const settings = tables.has("settings") ? await getBackupSettings(database.db) : DEFAULT_SETTINGS;
+  const dir = effectiveBackupDir(dataDir, settings);
+  await assertWritableDir(dir);
+  const { bytes } = await buildBackup(database, key, schemaTags(database.migrationsFolder).slice(0, applied));
+  const name = `nuhealth-${fileStamp(new Date())}.nhbak`;
+  await withDiskTimeout(fs.promises.writeFile(path.join(dir, name), bytes), dir);
+  parseBackup(await withDiskTimeout(fs.promises.readFile(path.join(dir, name)), dir), key);
+  return name;
 }
 
 /** Cada cuántos días se prueba sola la restauración del último respaldo. */

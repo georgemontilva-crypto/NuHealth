@@ -26,6 +26,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Alertas de alergia al recetar y al despachar (medicamento, grupo y reacción cruzada), con confirmación obligatoria y registro en la auditoría | Funciona |
 | Documentos de la ficha: adjuntos en PDF o foto (consentimientos firmados, estudios, identificación) y emisión de constancias, reposos, referencias, informes y consentimientos en PDF | Funciona |
 | Medicamentos en hospitalización: indicación con dosis, vía y frecuencia, registro de cada dosis dada o no dada con quién y cuándo, aviso de la dosis que toca | Funciona |
+| Reportes por periodo: atención, morbilidad por diagnóstico y sexo, ingresos por servicio, consultas por profesional y hospitalización, con exportación a Excel | Funciona |
+| Respaldos verificados: cada respaldo se vuelve a leer y descifrar, y cada semana se restaura en una base de prueba; respaldo automático antes de cada actualización | Funciona |
 | Factura fiscal | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
@@ -111,6 +113,15 @@ NuHealth no cifra la base de datos por su cuenta: usa el cifrado de disco del si
 - Por eso, para mudar el servidor a otra computadora no se copia la carpeta de datos: se restaura un respaldo con la clave de recuperación.
 - La protección de Windows no reemplaza a BitLocker: con el disco sin cifrar, quien se lleve la computadora entera puede recuperar las claves.
 
+## Actualizar a una versión nueva
+
+1. Descarga el instalador nuevo y ejecútalo en la computadora del servidor, encima de la versión instalada.
+2. El instalador detiene el servidor, reemplaza el programa y lo vuelve a levantar. Los datos no se tocan.
+3. Al arrancar, el servidor guarda un respaldo de la base tal como estaba y después aplica los cambios de la versión nueva. El nombre del respaldo queda en `servidor.log`.
+4. Los demás equipos solo necesitan recargar la página.
+
+Si los respaldos no están activados, la actualización se hace igual pero sin ese respaldo previo: actívalos antes.
+
 ## Catálogo CIE-10
 
 El buscador de diagnósticos usa `apps/server/catalog/cie10.tsv` (unos 14.000 códigos en español). Se puede reemplazar por otra edición respetando el formato; el origen y las condiciones están en `apps/server/catalog/LEEME.md`. Si el archivo falta, la consulta funciona igual y el diagnóstico se escribe a mano.
@@ -124,6 +135,10 @@ Se activan en **Ajustes → Respaldos**. Al activarlos el sistema muestra una **
 - La carpeta de destino se cambia en Ajustes; lo recomendable es un disco externo.
 - Para recuperar los datos en otra computadora: instala NuHealth, y en la primera pantalla elige **Tengo un respaldo**, sube el archivo y escribe la clave.
 - Un respaldo de una versión anterior se restaura en una versión más nueva: el sistema aplica solo las migraciones que falten.
+- Cada respaldo se vuelve a leer del disco y se descifra completo antes de darlo por bueno.
+- Una vez por semana (o con el botón **Probar restauración**) el último respaldo se restaura entero en una base temporal y se cuenta que no falte nada. No toca los datos de la clínica. Si falla, administración ve un aviso en todas las pantallas.
+- Al instalar una versión nueva, antes de cambiar nada en la base se guarda un respaldo de cómo estaba.
+- Los documentos adjuntos viajan dentro del respaldo. Con miles de adjuntos pesados el respaldo crece y necesita más memoria: conviene adjuntar fotos y PDF livianos (el máximo por archivo es 8 MB).
 
 ## Licencias
 

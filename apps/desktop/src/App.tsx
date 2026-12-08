@@ -14,6 +14,7 @@ import Dashboard from "./pages/Dashboard";
 import Inpatient from "./pages/Inpatient";
 import Lab from "./pages/Lab";
 import Pharmacy from "./pages/Pharmacy";
+import Reports from "./pages/Reports";
 import Login from "./pages/Login";
 import PatientDetail from "./pages/PatientDetail";
 import Patients from "./pages/Patients";
@@ -53,6 +54,7 @@ function AppRoutes() {
             <Route path="hospitalizacion/:id" element={<Admission />} />
           </>
         ) : null}
+        {can("reports.view") ? <Route path="reportes" element={<Reports />} /> : null}
         {can("users.manage") ? <Route path="usuarios" element={<Users />} /> : null}
         {can("audit.view") ? <Route path="auditoria" element={<Audit />} /> : null}
         <Route path="ajustes" element={<Settings />} />
