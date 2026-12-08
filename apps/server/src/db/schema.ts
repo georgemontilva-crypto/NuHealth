@@ -16,6 +16,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
+  AdministrationStatus,
   AdmissionStatus,
   AppointmentStatus,
   CertificateKind,
@@ -31,6 +32,8 @@ import type {
   InpatientNoteKind,
   LabFlag,
   LabOrderStatus,
+  MedicationOrderStatus,
+  MedicationRoute,
   PaymentKind,
   PaymentMethod,
   PrescriptionItem,
@@ -584,6 +587,56 @@ export const admissionNotes = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("admission_notes_idx").on(t.admissionId, t.createdAt)],
+);
+
+/**
+ * Medicamento indicado a un paciente hospitalizado. Lo indicado no se cambia: si hay que
+ * modificarlo, se suspende y se indica de nuevo.
+ */
+export const medicationOrders = pgTable(
+  "medication_orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    admissionId: uuid("admission_id")
+      .notNull()
+      .references(() => admissions.id),
+    drug: text("drug").notNull(),
+    dose: text("dose").notNull(),
+    route: text("route").$type<MedicationRoute>().notNull(),
+    /** Cada cuántas horas; null si es dosis única o según necesidad. */
+    everyHours: integer("every_hours"),
+    instructions: text("instructions").notNull().default(""),
+    status: text("status").$type<MedicationOrderStatus>().notNull().default("activa"),
+    orderedBy: uuid("ordered_by")
+      .notNull()
+      .references(() => users.id),
+    orderedAt: ts("ordered_at").notNull().defaultNow(),
+    stoppedBy: uuid("stopped_by").references(() => users.id),
+    stoppedAt: ts("stopped_at"),
+    stopReason: text("stop_reason"),
+  },
+  (t) => [index("medication_orders_idx").on(t.admissionId, t.orderedAt)],
+);
+
+/** Cada dosis dada o no dada, con quién y cuándo. Solo se agrega. */
+export const medicationAdministrations = pgTable(
+  "medication_administrations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => medicationOrders.id),
+    admissionId: uuid("admission_id")
+      .notNull()
+      .references(() => admissions.id),
+    status: text("status").$type<AdministrationStatus>().notNull(),
+    note: text("note").notNull().default(""),
+    givenBy: uuid("given_by")
+      .notNull()
+      .references(() => users.id),
+    givenAt: ts("given_at").notNull().defaultNow(),
+  },
+  (t) => [index("medication_administrations_idx").on(t.admissionId, t.givenAt), index("medication_administrations_order_idx").on(t.orderId, t.givenAt)],
 );
 
 /* ───────────── Documentos ───────────── */

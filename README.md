@@ -25,6 +25,7 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Hospitalización: camas por área, censo, ingreso, evoluciones, indicaciones y notas de enfermería con signos vitales, cambio de cama, egreso con resumen y cargos pendientes en Caja | Funciona |
 | Alertas de alergia al recetar y al despachar (medicamento, grupo y reacción cruzada), con confirmación obligatoria y registro en la auditoría | Funciona |
 | Documentos de la ficha: adjuntos en PDF o foto (consentimientos firmados, estudios, identificación) y emisión de constancias, reposos, referencias, informes y consentimientos en PDF | Funciona |
+| Medicamentos en hospitalización: indicación con dosis, vía y frecuencia, registro de cada dosis dada o no dada con quién y cuándo, aviso de la dosis que toca | Funciona |
 | Factura fiscal | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |

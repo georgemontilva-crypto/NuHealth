@@ -325,6 +325,61 @@ export const admissionChargeInput = z.object({
     .max(30, "Máximo 30 servicios"),
 });
 
+/* Medicamentos indicados en hospitalización y su administración. */
+
+export const MEDICATION_ROUTES = ["oral", "intravenosa", "intramuscular", "subcutanea", "inhalada", "topica", "sublingual", "rectal", "oftalmica", "otra"] as const;
+export type MedicationRoute = (typeof MEDICATION_ROUTES)[number];
+export const MEDICATION_ROUTE_LABELS: Record<MedicationRoute, string> = {
+  oral: "Vía oral",
+  intravenosa: "Intravenosa",
+  intramuscular: "Intramuscular",
+  subcutanea: "Subcutánea",
+  inhalada: "Inhalada",
+  topica: "Tópica",
+  sublingual: "Sublingual",
+  rectal: "Rectal",
+  oftalmica: "Oftálmica",
+  otra: "Otra vía",
+};
+
+export const MEDICATION_ORDER_STATUSES = ["activa", "suspendida"] as const;
+export type MedicationOrderStatus = (typeof MEDICATION_ORDER_STATUSES)[number];
+
+export const ADMINISTRATION_STATUSES = ["administrada", "omitida"] as const;
+export type AdministrationStatus = (typeof ADMINISTRATION_STATUSES)[number];
+export const ADMINISTRATION_STATUS_LABELS: Record<AdministrationStatus, string> = { administrada: "Administrada", omitida: "No administrada" };
+
+export const medicationOrderInput = z.object({
+  admissionId: z.uuid(),
+  drug: z.string().trim().min(2, "Escribe el medicamento").max(120, "Máximo 120 caracteres"),
+  dose: z.string().trim().min(1, "Escribe la dosis").max(80, "Máximo 80 caracteres"),
+  route: z.enum(MEDICATION_ROUTES),
+  /** Cada cuántas horas. Sin valor: dosis única o según necesidad. */
+  everyHours: z.number().int().min(1, "Mínimo cada 1 hora").max(168, "Máximo cada 168 horas").nullable().default(null),
+  instructions: optionalText(300),
+  /** Quien indica confirma que vio la alerta de alergia y mantiene la indicación. */
+  acknowledgeAllergies: z.boolean().default(false),
+});
+
+export const stopMedicationInput = z.object({
+  orderId: z.uuid(),
+  reason: z.string().trim().min(3, "Escribe el motivo").max(200, "Máximo 200 caracteres"),
+});
+
+export const administrationInput = z
+  .object({
+    orderId: z.uuid(),
+    status: z.enum(ADMINISTRATION_STATUSES),
+    note: optionalText(300),
+  })
+  .refine((a) => a.status === "administrada" || a.note.length >= 3, { path: ["note"], message: "Escribe por qué no se administró" });
+
+/** Cuándo toca la próxima dosis de una indicación con horario, o null si no lo tiene. */
+export function nextDoseAt(everyHours: number | null, lastGivenAt: Date | null, orderedAt: Date): Date | null {
+  if (!everyHours) return null;
+  return lastGivenAt ? new Date(lastGivenAt.getTime() + everyHours * 3_600_000) : orderedAt;
+}
+
 /** Días de estancia: el día del ingreso cuenta como el primero. */
 export function stayDays(admittedAt: Date, until: Date = new Date()): number {
   return Math.max(1, Math.ceil((until.getTime() - admittedAt.getTime()) / 86_400_000));
@@ -534,6 +589,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.note": "Nota de hospitalización agregada",
   "inpatient.moved": "Cambio de cama",
   "inpatient.discharged": "Egreso de hospitalización",
+  "inpatient.medication_ordered": "Medicamento indicado en hospitalización",
+  "inpatient.medication_stopped": "Medicamento suspendido en hospitalización",
+  "inpatient.medication_given": "Medicamento administrado",
+  "inpatient.medication_omitted": "Medicamento no administrado",
+  "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.15.0";
+export const APP_VERSION = "0.16.0";

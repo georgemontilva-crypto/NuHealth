@@ -7,22 +7,31 @@ import {
   DISCHARGE_KIND_LABELS,
   MEDICAL_NOTE_KINDS,
   admissionChargeInput,
+  administrationInput,
   admissionInput,
+  allergyWarnings,
   bedInput,
   can,
   dischargeInput,
   formatMoney,
   inpatientNoteInput,
+  medicationOrderInput,
   moveBedInput,
+  nextDoseAt,
+  stopMedicationInput,
   type CurrencyConfig,
 } from "@nuhealth/shared";
 import type { Executor } from "../db/client";
-import { admissionNotes, admissions, beds, chargeItems, charges, patients, services, users } from "../db/schema";
+import { admissionNotes, admissions, beds, chargeItems, charges, medicationAdministrations, medicationOrders, patients, services, users } from "../db/schema";
 import { audit } from "../lib/audit";
 import { getSetting } from "../lib/settings";
 import { requireLicense, router, withPermission } from "../trpc";
 
 const view = withPermission("inpatient.view");
+const clinical = withPermission("inpatient.view").use(({ ctx, next }) => {
+  if (!can(ctx.user.role, "records.view")) throw new TRPCError({ code: "FORBIDDEN", message: "Tu rol no tiene acceso a lo clínico de la hospitalización." });
+  return next();
+});
 const note = withPermission("inpatient.note").use(requireLicense);
 const admit = withPermission("inpatient.admit").use(requireLicense);
 const manage = withPermission("inpatient.manage").use(requireLicense);
@@ -317,6 +326,11 @@ export const inpatientRouter = router({
         .update(admissions)
         .set({ status: "egresada", dischargeKind: input.kind, dischargeSummary: input.summary, dischargedBy: ctx.user.id, dischargedAt: new Date() })
         .where(eq(admissions.id, admission.id));
+      // Con el egreso terminan las indicaciones: nada queda "por administrar".
+      await tx
+        .update(medicationOrders)
+        .set({ status: "suspendida", stoppedBy: ctx.user.id, stoppedAt: new Date(), stopReason: "Egreso del paciente" })
+        .where(and(eq(medicationOrders.admissionId, admission.id), eq(medicationOrders.status, "activa")));
       await audit(tx, {
         user: ctx.user,
         action: "inpatient.discharged",
@@ -325,6 +339,145 @@ export const inpatientRouter = router({
         detail: { number: admission.number, recordNumber, kind: DISCHARGE_KIND_LABELS[input.kind] },
       });
       return { ok: true };
+    }),
+  ),
+
+  /**
+   * Medicamentos indicados en una hospitalización, con la última dosis registrada, cuándo toca la
+   * próxima y las últimas administraciones.
+   */
+  medications: clinical.input(z.object({ admissionId: z.uuid() })).query(async ({ ctx, input }) => {
+    const stoppers = alias(users, "stoppers");
+    const orders = await ctx.db
+      .select({
+        id: medicationOrders.id,
+        drug: medicationOrders.drug,
+        dose: medicationOrders.dose,
+        route: medicationOrders.route,
+        everyHours: medicationOrders.everyHours,
+        instructions: medicationOrders.instructions,
+        status: medicationOrders.status,
+        orderedAt: medicationOrders.orderedAt,
+        orderedByName: users.fullName,
+        stoppedAt: medicationOrders.stoppedAt,
+        stopReason: medicationOrders.stopReason,
+        stoppedByName: stoppers.fullName,
+      })
+      .from(medicationOrders)
+      .innerJoin(users, eq(users.id, medicationOrders.orderedBy))
+      .leftJoin(stoppers, eq(stoppers.id, medicationOrders.stoppedBy))
+      .where(eq(medicationOrders.admissionId, input.admissionId))
+      .orderBy(asc(medicationOrders.status), asc(medicationOrders.orderedAt));
+    const log = await ctx.db
+      .select({
+        id: medicationAdministrations.id,
+        orderId: medicationAdministrations.orderId,
+        status: medicationAdministrations.status,
+        note: medicationAdministrations.note,
+        givenAt: medicationAdministrations.givenAt,
+        givenByName: users.fullName,
+      })
+      .from(medicationAdministrations)
+      .innerJoin(users, eq(users.id, medicationAdministrations.givenBy))
+      .where(eq(medicationAdministrations.admissionId, input.admissionId))
+      .orderBy(desc(medicationAdministrations.givenAt));
+    return {
+      orders: orders.map((order) => {
+        const own = log.filter((entry) => entry.orderId === order.id);
+        const lastGiven = own.find((entry) => entry.status === "administrada") ?? null;
+        return {
+          ...order,
+          doses: own.filter((entry) => entry.status === "administrada").length,
+          lastGivenAt: lastGiven?.givenAt ?? null,
+          lastGivenByName: lastGiven?.givenByName ?? null,
+          nextDoseAt: order.status === "activa" ? nextDoseAt(order.everyHours, lastGiven?.givenAt ?? null, order.orderedAt) : null,
+        };
+      }),
+      log: log.slice(0, 60).map((entry) => {
+        const order = orders.find((o) => o.id === entry.orderId);
+        return { ...entry, drug: order?.drug ?? "", dose: order?.dose ?? "" };
+      }),
+    };
+  }),
+
+  /** Indica un medicamento. Si choca con una alergia registrada, hay que confirmarlo expresamente. */
+  orderMedication: admit.input(medicationOrderInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const { admission, recordNumber } = await activeAdmission(tx, input.admissionId);
+      const [patient] = await tx.select({ allergies: patients.allergies }).from(patients).where(eq(patients.id, admission.patientId)).limit(1);
+      const warnings = allergyWarnings(patient?.allergies, [input.drug]);
+      if (warnings.length > 0 && !input.acknowledgeAllergies) {
+        throw new TRPCError({ code: "CONFLICT", message: `Alerta de alergia. ${warnings.map((w) => w.message).join(" ")}` });
+      }
+      const [created] = await tx
+        .insert(medicationOrders)
+        .values({ admissionId: admission.id, drug: input.drug, dose: input.dose, route: input.route, everyHours: input.everyHours, instructions: input.instructions, orderedBy: ctx.user.id })
+        .returning({ id: medicationOrders.id });
+      if (warnings.length > 0) {
+        await audit(tx, { user: ctx.user, action: "inpatient.allergy_override", entity: "admission", entityId: admission.id, detail: { number: admission.number, recordNumber, allergies: patient?.allergies ?? null, drugs: [input.drug] } });
+      }
+      await audit(tx, {
+        user: ctx.user,
+        action: "inpatient.medication_ordered",
+        entity: "admission",
+        entityId: admission.id,
+        detail: { number: admission.number, recordNumber, drug: input.drug, dose: input.dose, everyHours: input.everyHours },
+      });
+      return { id: created!.id };
+    }),
+  ),
+
+  /** Suspende un medicamento indicado. */
+  stopMedication: admit.input(stopMedicationInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const [order] = await tx.select().from(medicationOrders).where(eq(medicationOrders.id, input.orderId)).limit(1);
+      if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "La indicación no existe." });
+      const { admission, recordNumber } = await activeAdmission(tx, order.admissionId);
+      if (order.status !== "activa") throw new TRPCError({ code: "BAD_REQUEST", message: "Ese medicamento ya estaba suspendido." });
+      await tx.update(medicationOrders).set({ status: "suspendida", stoppedBy: ctx.user.id, stoppedAt: new Date(), stopReason: input.reason }).where(eq(medicationOrders.id, order.id));
+      await audit(tx, {
+        user: ctx.user,
+        action: "inpatient.medication_stopped",
+        entity: "admission",
+        entityId: admission.id,
+        detail: { number: admission.number, recordNumber, drug: order.drug, reason: input.reason },
+      });
+      return { ok: true };
+    }),
+  ),
+
+  /** Registra una dosis dada, o que no se dio y por qué. Queda con el nombre de quien la registra y la hora. */
+  administer: note.input(administrationInput).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const [order] = await tx.select().from(medicationOrders).where(eq(medicationOrders.id, input.orderId)).limit(1);
+      if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "La indicación no existe." });
+      const { admission, recordNumber } = await activeAdmission(tx, order.admissionId);
+      if (order.status !== "activa") throw new TRPCError({ code: "BAD_REQUEST", message: "Ese medicamento está suspendido: no se administra." });
+      // Dos personas registrando la misma dosis a la vez: la segunda recibe el aviso.
+      if (input.status === "administrada") {
+        const [recent] = await tx
+          .select({ givenAt: medicationAdministrations.givenAt, by: users.fullName })
+          .from(medicationAdministrations)
+          .innerJoin(users, eq(users.id, medicationAdministrations.givenBy))
+          .where(and(eq(medicationAdministrations.orderId, order.id), eq(medicationAdministrations.status, "administrada")))
+          .orderBy(desc(medicationAdministrations.givenAt))
+          .limit(1);
+        if (recent && Date.now() - recent.givenAt.getTime() < 5 * 60_000) {
+          throw new TRPCError({ code: "CONFLICT", message: `${recent.by} ya registró esta dosis hace menos de cinco minutos.` });
+        }
+      }
+      const [created] = await tx
+        .insert(medicationAdministrations)
+        .values({ orderId: order.id, admissionId: admission.id, status: input.status, note: input.note, givenBy: ctx.user.id })
+        .returning({ id: medicationAdministrations.id });
+      await audit(tx, {
+        user: ctx.user,
+        action: input.status === "administrada" ? "inpatient.medication_given" : "inpatient.medication_omitted",
+        entity: "admission",
+        entityId: admission.id,
+        detail: { number: admission.number, recordNumber, drug: order.drug, dose: order.dose, ...(input.note ? { note: input.note } : {}) },
+      });
+      return { id: created!.id };
     }),
   ),
 

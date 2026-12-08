@@ -3,6 +3,7 @@ import { ArrowRightLeft, BedDouble, ChevronLeft, ChevronRight, DoorOpen, Lock, N
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { CHARGE_STATUS_LABELS, DISCHARGE_KIND_LABELS, INPATIENT_NOTE_KIND_LABELS, formatMoney, stayDays } from "@nuhealth/shared";
+import InpatientMedications from "../components/InpatientMedications";
 import { AdmissionChargeModal, DischargeModal, MoveBedModal, NoteModal, admissionNo, bedLabel, daysLabel, vitalsLine } from "../components/InpatientModals";
 import { Avatar, Badge, Button, Card, CardTitle, EmptyState, Spinner } from "../components/ui";
 import { errorMessage, useTRPC } from "../lib/api";
@@ -178,7 +179,9 @@ export default function AdmissionPage() {
           </Card>
         </div>
 
-        <Card className="lg:col-span-7">
+        <div className="grid gap-4 lg:col-span-7">
+        <InpatientMedications admissionId={a.id} active={active} allergies={p.allergies} />
+        <Card>
           <CardTitle>Evolución y notas</CardTitle>
           {a.notes === null ? (
             <p className="text-[15px] text-ink-3">Tu rol no tiene acceso a las notas clínicas.</p>
@@ -207,6 +210,7 @@ export default function AdmissionPage() {
             </ol>
           )}
         </Card>
+        </div>
       </div>
 
       {modal === "nota" ? <NoteModal admissionId={a.id} onClose={() => setModal(null)} /> : null}
