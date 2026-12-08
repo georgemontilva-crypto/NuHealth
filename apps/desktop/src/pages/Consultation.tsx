@@ -13,6 +13,7 @@ import {
   type DiagnosisKind,
   type Vitals,
 } from "@nuhealth/shared";
+import DiagnosisSearch from "../components/DiagnosisSearch";
 import { PatientLab } from "../components/LabOrder";
 import { DispenseRecipeButton } from "../components/PharmacyModals";
 import RecipePrint from "../components/RecipePrint";
@@ -315,13 +316,13 @@ function Editor({ c }: { c: Consultation }) {
               change((prev) => ({ ...prev, diagnoses: prev.diagnoses.map((row, j) => (j === i ? { ...row, ...patch } : row)) }));
             return (
               <li key={i} className="grid grid-cols-[1fr_auto] gap-2 rounded-2xl bg-field/60 p-2 sm:grid-cols-[7rem_1fr_10rem_auto] sm:bg-transparent sm:p-0">
-                <Input
-                  aria-label={`Diagnóstico ${i + 1}`}
-                  placeholder="Diagnóstico"
+                <DiagnosisSearch
+                  label={`Diagnóstico ${i + 1}`}
                   value={d.text}
-                  onChange={(e) => set({ text: e.target.value })}
-                  maxLength={200}
+                  onText={(text) => set({ text })}
+                  onPick={(picked) => set(picked)}
                   className="col-span-2 max-sm:bg-surface sm:order-2 sm:col-span-1"
+                  listClassName="col-span-2 sm:order-5 sm:col-span-4"
                 />
                 <Input
                   aria-label={`Código CIE-10 del diagnóstico ${i + 1}`}

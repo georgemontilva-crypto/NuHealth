@@ -205,6 +205,12 @@ export function bmi(weightKg: number | null, heightCm: number | null): number | 
   return Math.round((weightKg / (m * m)) * 10) / 10;
 }
 
+/** Código CIE-10 con su punto: "E119" → "E11.9"; "J00" queda igual. */
+export function formatCie10(code: string): string {
+  const plain = code.trim().toUpperCase().replace(/\./g, "");
+  return plain.length > 3 ? `${plain.slice(0, 3)}.${plain.slice(3)}` : plain;
+}
+
 export const diagnosisSchema = z.object({
   /** Código CIE-10, opcional. */
   code: z.string().trim().toUpperCase().max(10, "Máximo 10 caracteres").default(""),
@@ -431,4 +437,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "license.installed": "Licencia instalada",
 };
 
-export const APP_VERSION = "0.8.0";
+export const APP_VERSION = "0.9.0";

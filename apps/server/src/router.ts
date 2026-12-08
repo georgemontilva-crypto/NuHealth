@@ -3,6 +3,7 @@ import { auditRouter } from "./routers/audit";
 import { authRouter } from "./routers/auth";
 import { backupsRouter } from "./routers/backups";
 import { billingRouter } from "./routers/billing";
+import { cie10Router } from "./routers/cie10";
 import { clinicRouter } from "./routers/clinic";
 import { consultationsRouter } from "./routers/consultations";
 import { labRouter } from "./routers/lab";
@@ -22,6 +23,7 @@ export const appRouter = router({
   patients: patientsRouter,
   agenda: agendaRouter,
   consultations: consultationsRouter,
+  cie10: cie10Router,
   billing: billingRouter,
   lab: labRouter,
   pharmacy: pharmacyRouter,

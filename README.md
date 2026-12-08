@@ -21,7 +21,8 @@ Este repositorio contiene la **etapa 0 (base)** completa en su lógica y el prim
 | Turnos de caja con arqueo: fondo inicial, ingresos y retiros, conteo al cerrar y diferencia por moneda | Funciona |
 | Laboratorio: catálogo de exámenes, órdenes desde la ficha o la consulta, carga y validación de resultados, informe en PDF | Funciona |
 | Farmacia e inventario: existencias por lote y vencimiento, entradas, ajustes, avisos de reposición y vencimiento, despacho (primero lo que vence antes) con cobro pendiente en Caja | Funciona |
-| Hospitalización, catálogo CIE-10 para buscar diagnósticos, factura fiscal | Pendiente |
+| Catálogo CIE-10 en español: al escribir un diagnóstico en la consulta se sugiere por nombre o por código | Funciona |
+| Hospitalización, factura fiscal | Pendiente |
 | Interfaz en blanco y negro, modo oscuro, desplegables y calendario propios, usable desde el teléfono | Funciona |
 | Respaldos cifrados: automático diario, manual, descarga y restauración en un equipo nuevo | Funciona |
 | Licencias firmadas: prueba, gracia, solo lectura al vencer, reloj atrasado | Funciona |
@@ -83,6 +84,10 @@ packages/
 - Las migraciones están en `apps/server/drizzle` y se aplican solas al arrancar el servidor.
 - Para usar un PostgreSQL instalado, copia `apps/server/.env.example` como `apps/server/.env` y define `DATABASE_URL`.
 - Después de cambiar `apps/server/src/db/schema.ts`, genera la migración con `npm run db:generate -w @nuhealth/server`.
+
+## Catálogo CIE-10
+
+El buscador de diagnósticos usa `apps/server/catalog/cie10.tsv` (unos 14.000 códigos en español). Se puede reemplazar por otra edición respetando el formato; el origen y las condiciones están en `apps/server/catalog/LEEME.md`. Si el archivo falta, la consulta funciona igual y el diagnóstico se escribe a mano.
 
 ## Respaldos
 
