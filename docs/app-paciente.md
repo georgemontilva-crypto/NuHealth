@@ -120,18 +120,33 @@ Sin relevo, cuente con que una parte de las llamadas no conectará; la app lo av
 de red o seguir por teléfono. El servicio debe correr en **una sola instancia**: las salas viven en
 memoria.
 
+### 7. Ambulancia
+
+Se activa en **Ajustes → App del paciente → Atender solicitudes de ambulancia**. Actívala solo si
+siempre hay alguien frente al sistema que pueda responder.
+
+- El paciente toca «Pedir ambulancia». La app envía su ubicación (o la dirección que escriba, si el
+  teléfono no la entrega), qué le pasa y un teléfono.
+- En la clínica salta un aviso en todas las pantallas, con sonido, el teléfono del paciente y un
+  enlace al mapa. Llega en unos 5 segundos si la clínica tiene internet.
+- Quien atiende escribe qué se hizo. El paciente ve en su app «La clínica recibió tu solicitud» y
+  luego «La clínica ya te está atendiendo». Queda registrado quién atendió y cuándo.
+
+**Límites que hay que conocer.** Si la clínica está sin internet o nadie mira la pantalla, la
+solicitud no la ve nadie. Por eso la app muestra siempre el botón de llamar, avisa cuando la clínica
+todavía no la recibió y pide llamar si pasa un minuto. La app no sustituye al número de emergencias.
+
 ## Qué incluye y qué falta
 
 Incluye: cuenta del paciente, resultados validados, citas (pedir, confirmar, cancelar; presencial o
-virtual), videollamada, código de identidad, botón de llamada de emergencia, firma de
-consentimientos y aprobación de cobros.
+virtual), videollamada, código de identidad, llamada de emergencia y solicitud de ambulancia con
+ubicación, firma de consentimientos y aprobación de cobros. Lo que el paciente pide llega a la
+clínica en segundos, no al minuto siguiente.
 
 Pendiente, en este orden:
 
-1. Solicitud de ambulancia con ubicación. El botón actual **llama por teléfono**, que es lo que debe
-   seguir funcionando siempre: una solicitud por internet no puede ser la única vía en una emergencia.
-2. Pólizas de la clínica (opcional): contratarlas y agendar por póliza.
-3. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
+1. Pólizas de la clínica (opcional): contratarlas y agendar por póliza.
+2. Versión para las tiendas (App Store y Google Play) y avisos al teléfono.
 
 ## Antes de usarla con pacientes reales
 

@@ -1,11 +1,11 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { can, formatMoney, portalSettingsInput } from "@nuhealth/shared";
-import { appointments, certificates, chargeItems, charges, patients, portalAccess, portalApprovals } from "../db/schema";
+import { appointments, certificates, chargeItems, charges, emergencyRequests, patients, portalAccess, portalApprovals } from "../db/schema";
 import { audit } from "../lib/audit";
-import { ROOM_EARLY_MINUTES, chargeHash, consentHash, describeApprovals, ensureVideoKey, getPortalSettings, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
+import { ROOM_EARLY_MINUTES, chargeHash, consentHash, describeApprovals, ensureVideoKey, getPortalSettings, kickPortalSync, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
 import { sha256 } from "../lib/security";
 import { setSetting } from "../lib/settings";
 import { newTotpSecret, verifyTotp } from "../lib/totp";
@@ -82,7 +82,7 @@ export const portalRouter = router({
         .onConflictDoUpdate({ target: portalAccess.patientId, set: { ...values, checkinSecret: newTotpSecret(), checkinLastStep: null } });
       await audit(tx, { user: ctx.user, action: "portal.invited", entity: "patient", entityId: input.patientId, detail: { recordNumber: patient.recordNumber } });
       return { code, expiresAt };
-    }),
+    }).finally(kickPortalSync),
   ),
 
   /** Retira el acceso: la cuenta del paciente deja de funcionar en la siguiente sincronización. */
@@ -93,7 +93,7 @@ export const portalRouter = router({
       await tx.update(portalAccess).set({ status: "revocado", codeHash: null, codeExpiresAt: null, revokedAt: new Date() }).where(eq(portalAccess.patientId, input.patientId));
       await audit(tx, { user: ctx.user, action: "portal.revoked", entity: "patient", entityId: input.patientId });
       return { ok: true };
-    }),
+    }).finally(kickPortalSync),
   ),
 
   /**
@@ -184,7 +184,7 @@ export const portalRouter = router({
         .returning({ id: portalApprovals.id });
       await audit(tx, { user: ctx.user, action: "portal.approval_requested", entity: consent ? "certificate" : "charge", entityId: consent ? input.certificateId : input.chargeId, detail: { recordNumber: access.recordNumber, number, kind: consent ? "consentimiento" : "cobro" } });
       return created!;
-    }),
+    }).finally(kickPortalSync),
   ),
 
   /** Retira una solicitud que el paciente todavía no respondió. */
@@ -196,7 +196,7 @@ export const portalRouter = router({
       await tx.update(portalApprovals).set({ status: "cancelado", cancelledBy: ctx.user.id, respondedAt: new Date() }).where(eq(portalApprovals.id, input.id));
       await audit(tx, { user: ctx.user, action: "portal.approval_cancelled", entity: row.kind === "consentimiento" ? "certificate" : "charge", entityId: row.certificateId ?? row.chargeId ?? row.id });
       return { ok: true };
-    }),
+    }).finally(kickPortalSync),
   ),
 
   /* ───────────── Videollamada ───────────── */
@@ -218,5 +218,47 @@ export const portalRouter = router({
       const key = await ensureVideoKey(tx, a.id);
       return { url: `${settings.url}/#sala/${a.id}/${key}`, opensAt: new Date(a.startsAt.getTime() - ROOM_EARLY_MINUTES * 60_000) };
     }),
+  ),
+
+  /* ───────────── Ambulancia ───────────── */
+
+  /** Solicitudes de ambulancia sin atender, y las atendidas en las últimas 24 horas. */
+  emergencies: see.query(({ ctx }) =>
+    ctx.db
+      .select({
+        id: emergencyRequests.id,
+        patientId: emergencyRequests.patientId,
+        firstName: patients.firstName,
+        lastName: patients.lastName,
+        recordNumber: patients.recordNumber,
+        patientPhone: patients.phone,
+        lat: emergencyRequests.lat,
+        lng: emergencyRequests.lng,
+        accuracy: emergencyRequests.accuracy,
+        address: emergencyRequests.address,
+        note: emergencyRequests.note,
+        phone: emergencyRequests.phone,
+        requestedAt: emergencyRequests.requestedAt,
+        receivedAt: emergencyRequests.receivedAt,
+        attendedAt: emergencyRequests.attendedAt,
+        outcome: emergencyRequests.outcome,
+      })
+      .from(emergencyRequests)
+      .innerJoin(patients, eq(patients.id, emergencyRequests.patientId))
+      .where(or(isNull(emergencyRequests.attendedAt), gte(emergencyRequests.receivedAt, new Date(Date.now() - 86_400_000))))
+      .orderBy(desc(emergencyRequests.receivedAt))
+      .limit(30),
+  ),
+
+  /** Marca una solicitud como atendida, con lo que se hizo. Queda con quién y cuándo. */
+  attendEmergency: invite.input(z.object({ id: z.uuid(), outcome: z.string().trim().min(3, "Escribe qué se hizo").max(300) })).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const [row] = await tx.select().from(emergencyRequests).where(eq(emergencyRequests.id, input.id)).limit(1);
+      if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "La solicitud no existe." });
+      if (row.attendedAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Esta solicitud ya fue atendida." });
+      await tx.update(emergencyRequests).set({ attendedBy: ctx.user.id, attendedAt: new Date(), outcome: input.outcome }).where(eq(emergencyRequests.id, input.id));
+      await audit(tx, { user: ctx.user, action: "portal.ambulance_attended", entity: "patient", entityId: row.patientId, detail: { outcome: input.outcome } });
+      return { ok: true };
+    }).finally(kickPortalSync),
   ),
 });

@@ -6,6 +6,7 @@ export interface Clinic {
   phone: string;
   address: string;
   emergencyPhone: string;
+  ambulance?: boolean;
 }
 export interface Slot {
   doctorId: string;
@@ -43,7 +44,7 @@ export interface Approval {
 }
 export interface PatientRequest {
   id: string;
-  type: "appointment.request" | "appointment.confirm" | "appointment.cancel" | "approval.accept" | "approval.decline";
+  type: "appointment.request" | "appointment.confirm" | "appointment.cancel" | "approval.accept" | "approval.decline" | "ambulance.request";
   payload: Record<string, unknown>;
   createdAt: string;
   status: "pendiente" | "aceptada" | "rechazada";
@@ -52,7 +53,7 @@ export interface PatientRequest {
 export interface Me {
   clinic: Clinic;
   syncedAt: string | null;
-  patient: null | { patientId: string; firstName: string; lastName: string; document: string; recordNumber: number; checkinSecret: string; appointments: Appointment[]; labOrders: LabOrder[]; approvals?: Approval[] };
+  patient: null | { patientId: string; firstName: string; lastName: string; document: string; recordNumber: number; checkinSecret: string; appointments: Appointment[]; labOrders: LabOrder[]; approvals?: Approval[]; emergencies?: { id: string; requestedAt: string; receivedAt: string; attendedAt: string | null }[] };
   booking: { enabled: boolean; allowVirtual: boolean; doctors: { id: string; name: string; specialty: string }[]; slots: Slot[] };
   requests: PatientRequest[];
 }

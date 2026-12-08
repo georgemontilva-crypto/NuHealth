@@ -197,7 +197,7 @@ function PatientApp() {
               <Notice>{error} Lo que ves puede no estar al día.</Notice>
             </div>
           ) : null}
-          {tab === "inicio" ? <Home me={me} patient={me.patient} go={setTab} /> : null}
+          {tab === "inicio" ? <Home me={me} patient={me.patient} go={setTab} ambulance={async (payload) => (await api.action(token, "ambulance.request", payload)).id} refresh={load} /> : null}
           {tab === "resultados" ? <Results orders={me.patient.labOrders} clinic={me.clinic.name} /> : null}
           {tab === "citas" ? <Appointments me={me} patient={me.patient} act={act} token={token} /> : null}
           {tab === "firmas" ? <Approvals me={me} patient={me.patient} act={act} back={() => setTab("inicio")} /> : null}

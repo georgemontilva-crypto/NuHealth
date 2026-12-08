@@ -399,6 +399,51 @@ describe("enlace entre la clínica y la app", () => {
     expect((await call(virtual.id, patient)).status).toBe(404);
   });
 
+  it("ambulancia: la solicitud llega a la clínica con la ubicación y queda registrado quién la atendió", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    const where = { lat: 10.4806, lng: -66.9036, accuracy: 18, note: "Dolor fuerte en el pecho", phone: "0414-5550123" };
+    // Mientras la clínica no lo active, la app no acepta solicitudes: solo queda llamar.
+    expect((await api("/api/me", { token: mariaToken })).body.clinic.ambulance).toBe(false);
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "ambulance.request", payload: where } })).status).toBe(409);
+    await admin.portal.save({ ...(await admin.portal.settings()), key: "", ambulance: true });
+    await sync();
+    expect((await api("/api/me", { token: mariaToken })).body.clinic.ambulance).toBe(true);
+
+    // Sin ubicación ni dirección no hay a dónde ir.
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "ambulance.request", payload: { note: "Ayuda" } } })).status).toBe(400);
+    // La clínica está escuchando: se entera en el momento, sin esperar al minuto.
+    const listening = fetch(`${base}/api/sync/wait`, { headers: { authorization: `Bearer ${KEY}` } }).then((r) => r.json());
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const started = Date.now();
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "ambulance.request", payload: where } })).status).toBe(200);
+    expect(await listening).toEqual({ pending: true });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect((await fetch(`${base}/api/sync/wait`, { headers: { authorization: "Bearer otra-clave" } })).status).toBe(401);
+    await sync();
+
+    const open = await admin.portal.emergencies();
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ firstName: "María", lastName: "González", lat: 10.4806, lng: -66.9036, accuracy: 18, note: "Dolor fuerte en el pecho", phone: "0414-5550123", attendedAt: null });
+    const me = (await api("/api/me", { token: mariaToken })).body;
+    expect(me.requests[0]).toMatchObject({ type: "ambulance.request", status: "aceptada" });
+    expect(me.patient.emergencies[0]).toMatchObject({ id: open[0]!.id, attendedAt: null });
+
+    await expect(admin.portal.attendEmergency({ id: open[0]!.id, outcome: "" })).rejects.toThrow();
+    await admin.portal.attendEmergency({ id: open[0]!.id, outcome: "Ambulancia enviada; se llamó al paciente" });
+    await expect(admin.portal.attendEmergency({ id: open[0]!.id, outcome: "Otra vez" })).rejects.toThrow(/ya fue atendida/);
+    await expect(clinic.database.db.execute(sql`update emergency_requests set note = 'cambiada'`)).rejects.toThrow();
+    await expect(clinic.database.db.execute(sql`delete from emergency_requests`)).rejects.toThrow();
+    await sync();
+    expect((await api("/api/me", { token: mariaToken })).body.patient.emergencies[0].attendedAt).not.toBeNull();
+    const log = (await admin.audit.list({ pageSize: 100 })).items.map((e) => e.action);
+    expect(log).toEqual(expect.arrayContaining(["portal.ambulance_requested", "portal.ambulance_attended"]));
+
+    // Sin ubicación pero con dirección escrita también llega.
+    expect((await api("/api/actions", { token: mariaToken, body: { type: "ambulance.request", payload: { address: "Av. Libertador, edificio Sol, piso 3" } } })).status).toBe(200);
+    await sync();
+    expect((await admin.portal.emergencies())[0]).toMatchObject({ lat: null, address: "Av. Libertador, edificio Sol, piso 3", attendedAt: null });
+  });
+
   it("al retirar el acceso, la cuenta y sus datos desaparecen de la nube", async () => {
     const admin = await clinic.callerFor(adminToken);
     await admin.portal.revoke({ patientId: maria });

@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   PORTAL_ACTION_TYPES,
   PORTAL_PROTOCOL,
+  ambulanceRequestPayload,
   appointmentRefPayload,
   appointmentRequestPayload,
   approvalAcceptPayload,
@@ -81,6 +82,12 @@ export function createPortal(store: Store, config: PortalConfig): Express {
     blocked: (req: Request, document: string) => byDocument.blocked(document) || byAddress.blocked(req.ip ?? ""),
     fail: (req: Request, document: string) => (byDocument.fail(document), byAddress.fail(req.ip ?? "")),
     clear: (document: string) => byDocument.clear(document),
+  };
+
+  // La clínica se queda escuchando aquí: en cuanto un paciente pide algo, se le avisa para que sincronice ya.
+  const listeners = new Set<() => void>();
+  const wake = () => {
+    for (const listener of [...listeners]) listener();
   };
 
   app.use((_req, res, next) => {
@@ -165,6 +172,32 @@ export function createPortal(store: Store, config: PortalConfig): Express {
         };
       });
       res.json(response);
+    }),
+  );
+
+  /** Espera hasta 25 segundos a que haya algo pendiente para la clínica. */
+  app.get(
+    "/api/sync/wait",
+    handle(async (req, res) => {
+      const given = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim() ?? "";
+      if (!config.syncKey || !given || !timingSafeEqual(Buffer.from(sha256(given)), Buffer.from(sha256(config.syncKey)))) return fail(res, 401, "Clave de enlace incorrecta.");
+      const pendingNow = async () => Boolean((await store.query("select 1 from actions where resolved_at is null limit 1")).rows[0]);
+      if (await pendingNow()) {
+        res.json({ pending: true });
+        return;
+      }
+      const woke = await new Promise<boolean>((resolve) => {
+        const done = (value: boolean) => {
+          clearTimeout(timer);
+          listeners.delete(listener);
+          resolve(value);
+        };
+        const listener = () => done(true);
+        const timer = setTimeout(() => done(false), 25_000);
+        listeners.add(listener);
+        req.on("close", () => done(false));
+      });
+      if (!res.writableEnded && !req.destroyed) res.json({ pending: woke });
     }),
   );
 
@@ -293,10 +326,18 @@ export function createPortal(store: Store, config: PortalConfig): Express {
       if (!patient) return fail(res, 409, "Tu cuenta todavía se está enlazando con la clínica. Intenta en unos minutos.");
 
       const result = await store.tx(async (sql) => {
-        const open = Number((await sql.query<{ n: string }>("select count(*) as n from actions where patient_id = $1 and resolved_at is null", [patientId])).rows[0]?.n ?? 0);
-        if (open >= 10) return { error: "Tienes varias solicitudes esperando respuesta de la clínica. Espera a que se procesen." };
+const urgent = input.type === "ambulance.request";
+                const open = Number((await sql.query<{ n: string }>("select count(*) as n from actions where patient_id = $1 and resolved_at is null", [patientId])).rows[0]?.n ?? 0);
+        if (open >= 10 && !urgent) return { error: "Tienes varias solicitudes esperando respuesta de la clínica. Espera a que se procesen." };
         let payload: Record<string, unknown>;
-        if (input.type === "appointment.request") {
+        if (input.type === "ambulance.request") {
+          const clinic = await getMeta<z.infer<typeof portalClinic>>(sql, "clinic");
+          if (!clinic?.ambulance) return { error: "La clínica no atiende solicitudes de ambulancia por la app. Llama por teléfono." };
+          // Un par de reintentos caben; más que eso en una hora es un error o un abuso.
+          const recent = Number((await sql.query<{ n: string }>("select count(*) as n from actions where patient_id = $1 and type = 'ambulance.request' and created_at > now() - interval '1 hour'", [patientId])).rows[0]?.n ?? 0);
+          if (recent >= 4) return { error: "Ya enviaste varias solicitudes. Llama por teléfono ahora." };
+          payload = ambulanceRequestPayload.parse(input.payload);
+        } else if (input.type === "appointment.request") {
           const request = appointmentRequestPayload.parse(input.payload);
           const booking = await getMeta<Booking>(sql, "booking");
           if (!booking?.enabled) return { error: "La clínica no está recibiendo citas por la app en este momento." };
@@ -329,6 +370,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
         return { id };
       });
       if ("error" in result) return fail(res, 409, result.error ?? "No se pudo registrar la solicitud.");
+      wake();
       res.json({ id: result.id, status: "pendiente" });
     }),
   );

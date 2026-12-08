@@ -6,6 +6,7 @@ import {
   BUSY_APPOINTMENT_STATUSES,
   DEFAULT_PORTAL_BOOKING,
   PORTAL_PROTOCOL,
+  ambulanceRequestPayload,
   appointmentRefPayload,
   appointmentRequestPayload,
   approvalAcceptPayload,
@@ -19,7 +20,7 @@ import {
   type PortalSyncRequest,
 } from "@nuhealth/shared";
 import type { Database, Db, Executor } from "../db/client";
-import { appointments, certificates, chargeItems, charges, clinic, labOrderItems, labOrders, patients, portalAccess, portalActions, portalApprovals, users } from "../db/schema";
+import { appointments, certificates, chargeItems, charges, clinic, emergencyRequests, labOrderItems, labOrders, patients, portalAccess, portalActions, portalApprovals, users } from "../db/schema";
 import { assertSlotFree } from "../routers/agenda";
 import { audit } from "./audit";
 import { readSecretFile, writeSecretFile } from "./secrets";
@@ -38,7 +39,7 @@ export interface PortalSettings extends Omit<PortalSettingsInput, "key"> {
   lastError: string | null;
 }
 
-const DEFAULTS: PortalSettings = { enabled: false, url: "", emergencyPhone: "", booking: DEFAULT_PORTAL_BOOKING, lastSyncAt: null, lastError: null };
+const DEFAULTS: PortalSettings = { enabled: false, url: "", emergencyPhone: "", ambulance: false, booking: DEFAULT_PORTAL_BOOKING, lastSyncAt: null, lastError: null };
 /** Quien actúa en la auditoría cuando la acción viene de la app. */
 const APP_USER = "app-del-paciente";
 
@@ -230,12 +231,19 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
         .orderBy(desc(portalApprovals.requestedAt))
     : [];
   const approvals = await describeApprovals(db, asked);
+  const emergencies = ids.length
+    ? await db
+        .select()
+        .from(emergencyRequests)
+        .where(and(inArray(emergencyRequests.patientId, ids), gte(emergencyRequests.receivedAt, new Date(now.getTime() - 12 * 3_600_000))))
+        .orderBy(desc(emergencyRequests.receivedAt))
+    : [];
   const pending = await db.select().from(portalActions).where(isNull(portalActions.reportedAt));
   const booking = await freeSlots(db, settings.booking, now);
 
   return {
     protocol: PORTAL_PROTOCOL,
-    clinic: { name: c?.name ?? "", phone: c?.phone ?? "", address: c?.address ?? "", emergencyPhone: settings.emergencyPhone || c?.phone || "" },
+    clinic: { name: c?.name ?? "", phone: c?.phone ?? "", address: c?.address ?? "", emergencyPhone: settings.emergencyPhone || c?.phone || "", ambulance: settings.ambulance },
     booking: { enabled: settings.booking.enabled, allowVirtual: settings.booking.allowVirtual, ...booking },
     invites: access
       .filter((row) => row.access.status === "invitado" && row.access.codeHash && row.access.codeExpiresAt && row.access.codeExpiresAt > now && row.patient.active)
@@ -265,6 +273,10 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
         .filter((r) => r.patientId === p.id)
         .flatMap((r) => approvals.get(r.id) ?? [])
         .slice(0, 40),
+      emergencies: emergencies
+        .filter((e) => e.patientId === p.id)
+        .slice(0, 10)
+        .map((e) => ({ id: e.id, requestedAt: e.requestedAt.toISOString(), receivedAt: e.receivedAt.toISOString(), attendedAt: e.attendedAt?.toISOString() ?? null })),
     })),
     revoked: access.filter((row) => row.access.status === "revocado" || !row.patient.active).map((row) => row.patient.id),
     rooms,
@@ -316,6 +328,17 @@ async function execute(tx: Executor, action: PortalAction, settings: PortalSetti
       .returning({ id: appointments.id });
     await audit(tx, { username: APP_USER, action: "portal.appointment_requested", entity: "appointment", entityId: created!.id, detail: { recordNumber, startsAt: startsAt.toISOString(), modality: request.modality } });
     return "Tu cita quedó agendada.";
+  }
+
+  if (action.type === "ambulance.request") {
+    if (!settings.ambulance) fail("La clínica no atiende solicitudes de ambulancia por la app. Llama por teléfono.");
+    const request = ambulanceRequestPayload.parse(action.payload);
+    await tx
+      .insert(emergencyRequests)
+      .values({ id: action.id, patientId: action.patientId, lat: request.lat, lng: request.lng, accuracy: request.accuracy, address: request.address, note: request.note, phone: request.phone, requestedAt: new Date(action.createdAt), receivedAt: now })
+      .onConflictDoNothing();
+    await audit(tx, { username: APP_USER, action: "portal.ambulance_requested", entity: "patient", entityId: action.patientId, detail: { recordNumber, located: request.lat !== null } });
+    return "La clínica recibió tu solicitud. Si no te llaman en dos minutos, llama tú.";
   }
 
   if (action.type === "approval.accept" || action.type === "approval.decline") {
@@ -454,16 +477,32 @@ export async function syncOnce(database: Database, dataDir: string, fetchImpl: F
   return finish(null);
 }
 
-/** Sincroniza cada minuto mientras la app esté configurada. Devuelve cómo detenerlo. */
+let kick: (() => void) | null = null;
+/** Pide una sincronización ya, sin esperar al minuto: para que el paciente vea enseguida lo que la clínica acaba de hacer. */
+export function kickPortalSync(): void {
+  kick?.();
+}
+
+/**
+ * Sincroniza cada minuto mientras la app esté configurada y, además, se queda escuchando al
+ * servicio: en cuanto un paciente pide algo (una cita, una firma, una ambulancia), sincroniza en
+ * el momento en vez de esperar al siguiente minuto. Devuelve cómo detenerlo.
+ */
 export function startPortalSync(database: Database, dataDir: string): () => void {
   let running = false;
+  let stopped = false;
+  const ready = async () => {
+    const settings = await getPortalSettings(database.db);
+    const key = readPortalKey(dataDir);
+    return settings.enabled && settings.url && key ? { settings, key } : null;
+  };
   const tick = async () => {
     if (running) return;
     running = true;
     try {
-      const settings = await getPortalSettings(database.db);
-      if (settings.enabled && settings.url && readPortalKey(dataDir)) {
-        const before = settings.lastError;
+      const on = await ready();
+      if (on) {
+        const before = on.settings.lastError;
         const result = await syncOnce(database, dataDir);
         if (result.error && result.error !== before) console.error(`  App del paciente: ${result.error}`);
         if (!result.error && before) console.log("  App del paciente: conexión restablecida.");
@@ -474,8 +513,36 @@ export function startPortalSync(database: Database, dataDir: string): () => void
       running = false;
     }
   };
+  const listen = async () => {
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
+    while (!stopped) {
+      try {
+        const on = await ready();
+        if (!on) {
+          await pause(30_000);
+          continue;
+        }
+        const response = await fetch(`${on.settings.url.replace(/\/+$/, "")}/api/sync/wait`, { headers: { authorization: `Bearer ${on.key}` }, signal: AbortSignal.timeout(40_000) });
+        if (!response.ok) {
+          await pause(30_000);
+          continue;
+        }
+        const body = (await response.json().catch(() => null)) as { pending?: boolean } | null;
+        if (body?.pending && !stopped) await tick();
+      } catch {
+        // Sin internet o servicio caído: la sincronización de cada minuto sigue intentando.
+        await pause(15_000);
+      }
+    }
+  };
   const timer = setInterval(tick, 60_000);
   timer.unref();
-  setTimeout(tick, 5_000).unref();
-  return () => clearInterval(timer);
+  setTimeout(() => void tick().then(listen), 5_000).unref();
+  // Si llega un pedido mientras otra ronda está en curso, se repite al terminar.
+  kick = () => setTimeout(() => void tick().then(() => (running ? undefined : tick())), 300).unref();
+  return () => {
+    stopped = true;
+    kick = null;
+    clearInterval(timer);
+  };
 }

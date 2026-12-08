@@ -24,6 +24,8 @@ export const portalClinic = z.object({
   address: z.string().max(400).default(""),
   /** Teléfono al que llama el botón de emergencia. */
   emergencyPhone: z.string().max(60).default(""),
+  /** La clínica atiende solicitudes de ambulancia enviadas desde la app. */
+  ambulance: z.boolean().default(false),
 });
 
 /** Un horario libre que la app puede ofrecer. */
@@ -113,6 +115,8 @@ export const portalPatient = z.object({
   appointments: z.array(portalAppointment).max(200),
   labOrders: z.array(portalLabOrder).max(200),
   approvals: z.array(portalApproval).max(100).default([]),
+  /** Solicitudes de ambulancia de las últimas horas y si la clínica ya las atendió. */
+  emergencies: z.array(z.object({ id, requestedAt: iso, receivedAt: iso, attendedAt: iso.nullable() })).max(20).default([]),
 });
 
 /** Invitación para que un paciente cree su cuenta: se le entrega un código en persona. */
@@ -126,7 +130,7 @@ export const portalInvite = z.object({
 });
 
 /* Lo que el paciente pide desde la app y la clínica ejecuta. */
-export const PORTAL_ACTION_TYPES = ["appointment.request", "appointment.confirm", "appointment.cancel", "approval.accept", "approval.decline"] as const;
+export const PORTAL_ACTION_TYPES = ["appointment.request", "appointment.confirm", "appointment.cancel", "approval.accept", "approval.decline", "ambulance.request"] as const;
 export type PortalActionType = (typeof PORTAL_ACTION_TYPES)[number];
 
 export const appointmentRequestPayload = z.object({
@@ -137,6 +141,19 @@ export const appointmentRequestPayload = z.object({
   reason: z.string().trim().max(200).default(""),
 });
 export const appointmentRefPayload = z.object({ appointmentId: id });
+
+/** Solicitud de ambulancia. La ubicación puede faltar si el teléfono no la entrega: entonces va la dirección escrita. */
+export const ambulanceRequestPayload = z
+  .object({
+    lat: z.number().min(-90).max(90).nullable().default(null),
+    lng: z.number().min(-180).max(180).nullable().default(null),
+    /** Margen de error de la ubicación, en metros. */
+    accuracy: z.number().min(0).max(1_000_000).nullable().default(null),
+    address: z.string().trim().max(300).default(""),
+    note: z.string().trim().max(300).default(""),
+    phone: z.string().trim().max(40).default(""),
+  })
+  .refine((p) => (p.lat !== null && p.lng !== null) || p.address.length >= 5, { path: ["address"], message: "Activa la ubicación o escribe dónde estás" });
 
 /** Tamaño máximo de la firma dibujada (imagen PNG en texto). */
 export const MAX_SIGNATURE_CHARS = 200_000;
@@ -205,6 +222,8 @@ export const portalSettingsInput = z.object({
   /** Clave de enlace. Vacía = conservar la que ya está guardada. */
   key: z.string().trim().max(200).default(""),
   emergencyPhone: z.string().trim().max(60).default(""),
+  /** Atender solicitudes de ambulancia enviadas desde la app. */
+  ambulance: z.boolean().default(false),
   booking: z.object({
     enabled: z.boolean(),
     allowVirtual: z.boolean(),

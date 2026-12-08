@@ -1,7 +1,8 @@
 import { portalSettingsInput } from "@nuhealth/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { FileSignature, Receipt, RefreshCw, ShieldCheck, Smartphone, X } from "lucide-react";
+import { FileSignature, MapPin, Phone, Receipt, RefreshCw, ShieldCheck, Siren, Smartphone, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+import { Link } from "react-router";
 import { errorMessage, queryClient, useTRPC } from "../lib/api";
 import { formatDateTime } from "../lib/format";
 import { useCan } from "../lib/session";
@@ -27,13 +28,13 @@ function Toggle({ label, text, checked, onChange }: { label: string; text: strin
 export function PatientAppCard() {
   const trpc = useTRPC();
   const settings = useQuery(trpc.portal.settings.queryOptions());
-  const [form, setForm] = useState<null | { enabled: boolean; url: string; key: string; emergencyPhone: string; booking: { enabled: boolean; allowVirtual: boolean; days: number[]; from: string; to: string; slotMinutes: number; daysAhead: number } }>(null);
+  const [form, setForm] = useState<null | { enabled: boolean; url: string; key: string; emergencyPhone: string; ambulance: boolean; booking: { enabled: boolean; allowVirtual: boolean; days: number[]; from: string; to: string; slotMinutes: number; daysAhead: number } }>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (settings.data && !form) {
-      const { enabled, url, emergencyPhone, booking } = settings.data;
-      setForm({ enabled, url, key: "", emergencyPhone, booking });
+      const { enabled, url, emergencyPhone, ambulance, booking } = settings.data;
+      setForm({ enabled, url, key: "", emergencyPhone, ambulance, booking });
     }
   }, [settings.data, form]);
 
@@ -85,6 +86,13 @@ export function PatientAppCard() {
               <Input value={form.emergencyPhone} onChange={(e) => patch({ emergencyPhone: e.target.value })} placeholder="Ambulancia o emergencias de la clínica" autoComplete="off" inputMode="tel" />
             </Field>
           </div>
+
+          <Toggle
+            label="Atender solicitudes de ambulancia"
+            text="El paciente envía su ubicación desde la app y aquí salta un aviso en todas las pantallas. Actívalo solo si siempre hay alguien frente al sistema que pueda responder; si no, la app solo ofrece llamar."
+            checked={form.ambulance}
+            onChange={(ambulance) => patch({ ambulance })}
+          />
 
           <div className="space-y-4 rounded-[20px] bg-field p-4">
             <Toggle label="Recibir citas por la app" text="El paciente elige entre los horarios libres de cada profesional." checked={form.booking.enabled} onChange={(enabled) => book({ enabled })} />
@@ -410,5 +418,122 @@ export function PatientAppAccess({ patientId }: { patientId: string }) {
         </Modal>
       ) : null}
     </Card>
+  );
+}
+
+/** Un pitido corto mientras haya una solicitud sin atender. Si el navegador no deja sonar, no pasa nada. */
+function beep() {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    for (const at of [0, 0.28]) {
+      const tone = ctx.createOscillator();
+      const gain = ctx.createGain();
+      tone.frequency.value = 880;
+      gain.gain.setValueAtTime(0.18, ctx.currentTime + at);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + at + 0.22);
+      tone.connect(gain).connect(ctx.destination);
+      tone.start(ctx.currentTime + at);
+      tone.stop(ctx.currentTime + at + 0.24);
+    }
+    setTimeout(() => void ctx.close(), 900);
+  } catch {
+    // Sin sonido: el aviso en pantalla sigue ahí.
+  }
+}
+
+const mapUrl = (lat: number, lng: number) => `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+
+/** Aviso en todas las pantallas cuando un paciente pide una ambulancia desde la app. */
+export function EmergencyAlert() {
+  const trpc = useTRPC();
+  const can = useCan();
+  const allowed = can("portal.invite");
+  const list = useQuery(trpc.portal.emergencies.queryOptions(undefined, { enabled: allowed, refetchInterval: 8_000, refetchIntervalInBackground: true }));
+  const [attending, setAttending] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState("");
+  const attend = useMutation(trpc.portal.attendEmergency.mutationOptions({ onSuccess: () => (setAttending(null), setOutcome(""), queryClient.invalidateQueries()) }));
+  const open = (list.data ?? []).filter((e) => !e.attendedAt);
+  const count = open.length;
+
+  useEffect(() => {
+    if (!count) return;
+    beep();
+    const timer = setInterval(beep, 6_000);
+    return () => clearInterval(timer);
+  }, [count]);
+
+  if (!allowed || !count) return null;
+  const current = open.find((e) => e.id === attending);
+  return (
+    <div role="alert" className="mb-6 space-y-3">
+      {open.map((e) => (
+        <div key={e.id} className="rounded-card bg-invert px-5 py-4 text-on-invert">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-on-invert text-invert">
+              <Siren className="size-5" aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-semibold tracking-wide uppercase opacity-70">Piden una ambulancia · {formatDateTime(e.requestedAt)}</p>
+              <p className="mt-0.5 text-[20px] font-semibold leading-tight tracking-[-0.02em]">
+                <Link to={`/pacientes/${e.patientId}`} className="underline-offset-4 hover:underline">
+                  {e.firstName} {e.lastName}
+                </Link>
+              </p>
+              {e.note ? <p className="mt-1 text-[15px]">“{e.note}”</p> : null}
+              <div className="mt-3 flex flex-wrap gap-2 text-[14px] font-medium">
+                {e.phone || e.patientPhone ? (
+                  <a href={`tel:${(e.phone || e.patientPhone || "").replace(/[^+\d]/g, "")}`} className="inline-flex h-10 items-center gap-2 rounded-full bg-on-invert px-4 text-invert">
+                    <Phone className="size-4" aria-hidden />
+                    {e.phone || e.patientPhone}
+                  </a>
+                ) : null}
+                {e.lat !== null && e.lng !== null ? (
+                  <a href={mapUrl(e.lat, e.lng)} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-2 rounded-full border border-on-invert/40 px-4">
+                    <MapPin className="size-4" aria-hidden />
+                    Ver en el mapa
+                  </a>
+                ) : null}
+              </div>
+              <p className="tabular mt-3 text-[14px] opacity-80">
+                {e.lat !== null && e.lng !== null ? `Ubicación: ${e.lat.toFixed(5)}, ${e.lng.toFixed(5)}${e.accuracy ? ` (margen de ${Math.round(e.accuracy)} m)` : ""}` : "El teléfono no envió la ubicación."}
+                {e.address ? ` · Dirección que escribió: ${e.address}` : ""}
+              </p>
+            </div>
+            <Button variant="secondary" onClick={() => (attend.reset(), setOutcome(""), setAttending(e.id))}>
+              Atender
+            </Button>
+          </div>
+        </div>
+      ))}
+      {current ? (
+        <Modal title="Atender la solicitud" onClose={() => setAttending(null)}>
+          <form
+            className="space-y-4"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              attend.mutate({ id: current.id, outcome });
+            }}
+          >
+            <p className="text-sm leading-relaxed text-ink-2">
+              Llama primero a {current.firstName} {current.lastName} para confirmar dónde está y qué pasa. Al guardar, el paciente ve en su app que la clínica ya lo está atendiendo, y el aviso deja de sonar.
+            </p>
+            <Field label="Qué se hizo">
+              <Input value={outcome} onChange={(ev) => setOutcome(ev.target.value)} placeholder="Ambulancia enviada, se llamó al paciente…" autoComplete="off" autoFocus maxLength={300} />
+            </Field>
+            {attend.isError ? <Notice>{errorMessage(attend.error)}</Notice> : null}
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={() => setAttending(null)}>
+                Cancelar
+              </Button>
+              <Button type="submit" loading={attend.isPending} disabled={outcome.trim().length < 3}>
+                Marcar como atendida
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+    </div>
   );
 }

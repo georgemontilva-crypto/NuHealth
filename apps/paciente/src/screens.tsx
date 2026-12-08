@@ -1,6 +1,7 @@
-import { CalendarPlus, ChevronRight, FileSignature, MapPin, Phone, Video } from "lucide-react";
+import { CalendarPlus, ChevronRight, FileSignature, MapPin, Phone, Siren, Video } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { type Appointment, type LabOrder, type Me, type PatientRequest, api } from "./api";
+import { Ambulance } from "./ambulance";
 import { CallEntry } from "./call";
 import { STEP_SECONDS, identityCode } from "./totp";
 import { Badge, Button, Card, Empty, Field, Input, Notice, Sheet, cn, fmt } from "./ui";
@@ -41,7 +42,8 @@ function AppointmentLine({ a }: { a: Appointment }) {
 
 /* ───────────── Inicio ───────────── */
 
-export function Home({ me, patient, go }: { me: Me; patient: Patient; go: (tab: "resultados" | "citas" | "codigo" | "firmas") => void }) {
+export function Home({ me, patient, go, ambulance, refresh }: { me: Me; patient: Patient; go: (tab: "resultados" | "citas" | "codigo" | "firmas") => void; ambulance: (payload: Record<string, unknown>) => Promise<string>; refresh: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
   const next = upcoming(patient.appointments)[0];
   const latest = patient.labOrders[0];
   const pending = me.requests.filter((r) => r.status === "pendiente").length;
@@ -131,9 +133,19 @@ export function Home({ me, patient, go }: { me: Me; patient: Patient; go: (tab: 
 
       <Card>
         <p className="text-[13px] font-medium text-ink-3">Emergencias</p>
+        {me.clinic.ambulance ? (
+          <>
+            <p className="mt-2 text-sm leading-relaxed text-ink-2">Pide una ambulancia de la clínica enviando tu ubicación. Llamar por teléfono sigue siendo lo más rápido: si puedes hablar, llama.</p>
+            <Button className="mt-3" onClick={() => setAsking(true)} icon={<Siren className="size-5" aria-hidden />}>
+              Pedir ambulancia
+            </Button>
+          </>
+        ) : null}
         {phone ? (
           <>
-            <p className="mt-2 text-sm leading-relaxed text-ink-2">El botón llama directo a {me.clinic.emergencyPhone ? "emergencias de la clínica" : "la clínica"}. Si la vida de alguien corre peligro, llama también al número de emergencias de tu zona.</p>
+            {me.clinic.ambulance ? null : (
+              <p className="mt-2 text-sm leading-relaxed text-ink-2">El botón llama directo a {me.clinic.emergencyPhone ? "emergencias de la clínica" : "la clínica"}. Si la vida de alguien corre peligro, llama también al número de emergencias de tu zona.</p>
+            )}
             <a href={`tel:${phone.replace(/[^+\d]/g, "")}`} className="mt-3 inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-field text-[16px] font-semibold">
               <Phone className="size-5" aria-hidden />
               Llamar al {phone}
@@ -143,6 +155,7 @@ export function Home({ me, patient, go }: { me: Me; patient: Patient; go: (tab: 
           <p className="mt-2 text-sm leading-relaxed text-ink-2">La clínica no ha publicado un teléfono de emergencias. Ante una emergencia, llama al número de emergencias de tu zona.</p>
         )}
       </Card>
+      {asking ? <Ambulance me={me} patient={patient} send={ambulance} refresh={refresh} onClose={() => setAsking(false)} /> : null}
     </div>
   );
 }

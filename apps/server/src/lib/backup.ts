@@ -30,7 +30,7 @@ const MAGIC = "NHBAK1";
 const FILE_PATTERN = /^nuhealth-\d{8}-\d{6}\.nhbak$/;
 
 /** Tablas que entran al respaldo, en el orden en que se restauran. */
-export const BACKUP_TABLES = ["clinic", "users", "patients", "appointments", "consultations", "consultation_addenda", "exchange_rates", "services", "beds", "admissions", "admission_notes", "medication_orders", "medication_administrations", "charges", "charge_items", "cash_sessions", "payments", "cash_movements", "lab_tests", "lab_orders", "lab_order_items", "products", "product_lots", "dispensations", "dispensation_items", "stock_movements", "patient_documents", "certificates", "portal_access", "portal_actions", "portal_approvals", "audit_log", "settings"] as const;
+export const BACKUP_TABLES = ["clinic", "users", "patients", "appointments", "consultations", "consultation_addenda", "exchange_rates", "services", "beds", "admissions", "admission_notes", "medication_orders", "medication_administrations", "charges", "charge_items", "cash_sessions", "payments", "cash_movements", "lab_tests", "lab_orders", "lab_order_items", "products", "product_lots", "dispensations", "dispensation_items", "stock_movements", "patient_documents", "certificates", "portal_access", "portal_actions", "portal_approvals", "emergency_requests", "audit_log", "settings"] as const;
 /** Tablas que se dejan fuera a propósito: las sesiones abiertas no se restauran. */
 export const EXCLUDED_TABLES = ["sessions"] as const;
 

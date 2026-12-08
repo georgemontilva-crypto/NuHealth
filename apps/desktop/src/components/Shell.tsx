@@ -9,6 +9,7 @@ import { useCan, useSession } from "../lib/session";
 import { setTheme, useTheme } from "../lib/theme";
 import { licenseSummary } from "./LicenseCard";
 import { LogoMark } from "./Logo";
+import { EmergencyAlert } from "./PatientApp";
 import { Avatar, IconButton, cn } from "./ui";
 
 interface NavItem {
@@ -168,6 +169,8 @@ export default function Shell() {
               </NavLink>
             </div>
           </header>
+
+          <EmergencyAlert />
 
           {showNotice ? (
             <div

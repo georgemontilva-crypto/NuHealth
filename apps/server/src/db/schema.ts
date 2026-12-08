@@ -4,6 +4,7 @@ import {
   bigserial,
   boolean,
   date,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -777,4 +778,31 @@ export const portalApprovals = pgTable(
     cancelledBy: uuid("cancelled_by").references(() => users.id),
   },
   (t) => [index("portal_approvals_patient_idx").on(t.patientId, t.requestedAt), index("portal_approvals_certificate_idx").on(t.certificateId), index("portal_approvals_charge_idx").on(t.chargeId)],
+);
+
+/** Solicitudes de ambulancia enviadas desde la app. Quedan registradas con quién las atendió y cuándo. */
+export const emergencyRequests = pgTable(
+  "emergency_requests",
+  {
+    /** El mismo identificador de la solicitud en la app: no se registra dos veces. */
+    id: uuid("id").primaryKey(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id),
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    /** Margen de error de la ubicación, en metros. */
+    accuracy: doublePrecision("accuracy"),
+    address: text("address").notNull().default(""),
+    note: text("note").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    /** Cuándo la envió el paciente y cuándo llegó a la clínica. */
+    requestedAt: ts("requested_at").notNull(),
+    receivedAt: ts("received_at").notNull().defaultNow(),
+    attendedBy: uuid("attended_by").references(() => users.id),
+    attendedAt: ts("attended_at"),
+    /** Qué se hizo: ambulancia enviada, se llamó al paciente, falsa alarma… */
+    outcome: text("outcome"),
+  },
+  (t) => [index("emergency_requests_open_idx").on(t.attendedAt), index("emergency_requests_patient_idx").on(t.patientId, t.receivedAt)],
 );

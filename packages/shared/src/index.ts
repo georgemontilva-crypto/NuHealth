@@ -616,6 +616,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "portal.consent_declined": "Consentimiento no aceptado desde la app",
   "portal.charge_approved": "Cobro aprobado desde la app",
   "portal.charge_declined": "Cobro no aprobado desde la app",
+  "portal.ambulance_requested": "Ambulancia pedida desde la app",
+  "portal.ambulance_attended": "Solicitud de ambulancia atendida",
   "inpatient.bed_saved": "Cama modificada",
   "inpatient.admitted": "Paciente hospitalizado",
   "inpatient.viewed": "Hospitalización abierta",
@@ -629,4 +631,4 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "inpatient.allergy_override": "Medicamento indicado con alerta de alergia",
 };
 
-export const APP_VERSION = "0.23.0";
+export const APP_VERSION = "0.24.0";
