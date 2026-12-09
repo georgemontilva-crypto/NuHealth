@@ -138,6 +138,9 @@ describe("enlace entre la clínica y la app", () => {
     expect((await api("/api/me")).status).toBe(401);
     expect((await api("/api/me", { token: "inventado" })).status).toBe(401);
     expect((await api("/api/login", { body: { document: "V-12.345.678", password: PASSWORD } })).status).toBe(200);
+    // La gente escribe el número sin la letra del tipo de documento: también entra.
+    expect((await api("/api/login", { body: { document: "12345678", password: PASSWORD } })).status).toBe(200);
+    expect((await api("/api/login", { body: { document: "12.345.678", password: "otra-clave-000" } })).status).toBe(401);
     for (let i = 0; i < 8; i++) expect((await api("/api/login", { body: { document: "V-5.555.555", password: "adivinando" } })).status).toBe(401);
     expect((await api("/api/login", { body: { document: "V-5.555.555", password: "adivinando" } })).status).toBe(429);
   });
@@ -539,7 +542,7 @@ describe("enlace entre la clínica y la app", () => {
 
     // Pide el código por correo, sin pasar por recepción.
     outbox.length = 0;
-    expect((await api("/api/email-code", { body: { document: "V-5.111.222" } })).body).toEqual({ ok: true });
+    expect((await api("/api/email-code", { body: { document: "5111222" } })).body).toEqual({ ok: true });
     expect(outbox).toHaveLength(1);
     expect(outbox[0]!.to).toBe("ana.torres@correo.com");
     const code = /\b(\d{6})\b/.exec(outbox[0]!.text)![1]!;
@@ -551,7 +554,7 @@ describe("enlace entre la clínica y la app", () => {
     expect(JSON.stringify((await store.query("select * from email_codes")).rows)).not.toContain(code);
 
     expect((await api("/api/email-activate", { body: { document: "V-5.111.222", code: "000000", password: PASSWORD } })).status).toBe(400);
-    const activated = await api("/api/email-activate", { body: { document: "V-5.111.222", code, password: PASSWORD } });
+    const activated = await api("/api/email-activate", { body: { document: "5.111.222", code, password: PASSWORD } });
     expect(activated.status).toBe(200);
     expect((await api("/api/email-activate", { body: { document: "V-5.111.222", code, password: PASSWORD } })).status).toBe(400);
     await sync();
@@ -578,6 +581,26 @@ describe("enlace entre la clínica y la app", () => {
     expect((await api("/api/login", { body: { document: "V-5.111.222", password: "OtraClave2027x" } })).status).toBe(401);
   });
 
+  it("el código de activación vale escribiendo el documento sin la letra, y el código con o sin guion", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    const luis = await admin.patients.create({ ...SAMPLE_PATIENT, docNumber: "23858926", firstName: "Luis", lastName: "Paredes", email: "" });
+    const code = luis.app!.code;
+    await sync();
+    expect((await store.query<{ document: string }>("select document from invites where patient_id = $1", [luis.id])).rows[0]?.document).toBe("V23858926");
+    const created = await api("/api/activate", { body: { document: "23858926", code: code.replace("-", "").toLowerCase(), password: PASSWORD } });
+    expect(created.status).toBe(200);
+    await sync();
+    expect((await api("/api/me", { token: created.body.token })).body.patient).toMatchObject({ firstName: "Luis", document: "V23858926" });
+    expect((await api("/api/login", { body: { document: "23.858.926", password: PASSWORD } })).status).toBe(200);
+    expect((await api("/api/login", { body: { document: "V-23858926", password: PASSWORD } })).status).toBe(200);
+
+    // Dos pacientes con el mismo número y distinta letra: ahí sí hay que escribirla.
+    const otro = await admin.patients.create({ ...SAMPLE_PATIENT, docType: "E", docNumber: "23858926", firstName: "Otto", lastName: "Meyer", email: "" });
+    await sync();
+    expect((await api("/api/activate", { body: { document: "23858926", code: otro.app!.code, password: PASSWORD } })).status).toBe(400);
+    expect((await api("/api/activate", { body: { document: "E-23858926", code: otro.app!.code, password: PASSWORD } })).status).toBe(200);
+  });
+
   it("al retirar el acceso, la cuenta y sus datos desaparecen de la nube", async () => {
     const admin = await clinic.callerFor(adminToken);
     await admin.portal.revoke({ patientId: maria });
@@ -585,7 +608,7 @@ describe("enlace entre la clínica y la app", () => {
     expect((await api("/api/me", { token: mariaToken })).status).toBe(401);
     expect((await api("/api/login", { body: { document: "V-12.345.678", password: PASSWORD } })).status).toBe(401);
     for (const table of ["patients", "accounts", "sessions", "actions"]) {
-      expect((await store.query(`select 1 from ${table}`)).rows).toHaveLength(0);
+      expect((await store.query(`select 1 from ${table} where patient_id = $1`, [maria])).rows).toHaveLength(0);
     }
     expect((await store.query("select 1 from invites where patient_id = $1", [maria])).rows).toHaveLength(0);
     // Se le puede dar acceso de nuevo, con un código nuevo.

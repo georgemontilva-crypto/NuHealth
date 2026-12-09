@@ -230,6 +230,24 @@ export function createPortal(store: Store, config: PortalConfig): Express {
 
   /* ───────────── Cuenta del paciente ───────────── */
 
+  /**
+   * El documento tal como lo tiene la clínica. La gente escribe su número sin la letra del tipo
+   * ("23858926" por "V-23.858.926"), así que también se busca por el número solo; si dos pacientes
+   * comparten número con distinta letra, hace falta escribirla.
+   */
+  async function resolveDocument(sql: Sql, typed: string): Promise<string> {
+    const clean = cleanDocument(typed);
+    const bare = clean.replace(/^[A-Z]+/, "");
+    if (!bare) return clean;
+    const found = await sql.query<{ document: string }>(
+      "select document from invites where document = $1 or regexp_replace(document, '^[A-Z]+', '') = $2 union select document from accounts where document = $1 or regexp_replace(document, '^[A-Z]+', '') = $2",
+      [clean, bare],
+    );
+    const documents = found.rows.map((row) => row.document);
+    if (documents.includes(clean)) return clean;
+    return documents.length === 1 ? documents[0]! : clean;
+  }
+
   const json = express.json({ limit: "64kb" });
   const BAD_LOGIN = "Documento o contraseña incorrectos.";
 
@@ -245,7 +263,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
     json,
     handle(async (req, res) => {
       const input = z.object({ document: z.string().trim().min(4, "Escribe tu documento").max(40), code: z.string().trim().min(6, "Escribe el código que te dieron en la clínica").max(20), password: passwordSchema }).parse(req.body);
-      const document = cleanDocument(input.document);
+      const document = await resolveDocument(store, input.document);
       if (attempts.blocked(req, document)) return fail(res, 429, "Demasiados intentos. Espera 15 minutos y vuelve a probar.");
 
       const token = await store.tx(async (sql) => {
@@ -285,7 +303,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
     handle(async (req, res) => {
       if (!config.mailer) return fail(res, 404, "Este servicio no envía correos.");
       const input = z.object({ document: z.string().trim().min(4, "Escribe tu documento").max(40) }).parse(req.body);
-      const document = cleanDocument(input.document);
+      const document = await resolveDocument(store, input.document);
       if (byEmail.blocked(document) || byAddress.blocked(req.ip ?? "")) return fail(res, 429, "Ya pediste varios códigos. Espera 15 minutos y vuelve a probar.");
       byEmail.fail(document);
       byAddress.fail(req.ip ?? "");
@@ -320,7 +338,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
     json,
     handle(async (req, res) => {
       const input = z.object({ document: z.string().trim().min(4).max(40), code: z.string().trim().min(6, "Escribe el código de 6 números").max(12), password: passwordSchema }).parse(req.body);
-      const document = cleanDocument(input.document);
+      const document = await resolveDocument(store, input.document);
       if (attempts.blocked(req, document)) return fail(res, 429, "Demasiados intentos. Espera 15 minutos y vuelve a probar.");
       const token = await store.tx(async (sql) => {
         const row = (await sql.query<{ patient_id: string; code_hash: string; expires_at: Date; attempts: number }>("select patient_id, code_hash, expires_at, attempts from email_codes where document = $1", [document])).rows[0];
@@ -353,7 +371,7 @@ export function createPortal(store: Store, config: PortalConfig): Express {
     json,
     handle(async (req, res) => {
       const input = z.object({ document: z.string().trim().min(1).max(40), password: z.string().min(1).max(128) }).parse(req.body);
-      const document = cleanDocument(input.document);
+      const document = await resolveDocument(store, input.document);
       if (attempts.blocked(req, document)) return fail(res, 429, "Demasiados intentos. Espera 15 minutos y vuelve a probar.");
       const account = (await store.query<{ patient_id: string; password_hash: string }>("select patient_id, password_hash from accounts where document = $1", [document])).rows[0];
       // Se calcula un hash igualmente para que la respuesta tarde lo mismo exista o no la cuenta.

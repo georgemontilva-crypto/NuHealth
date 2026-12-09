@@ -88,12 +88,12 @@ function Access({ onToken }: { onToken: (token: string) => void }) {
       <h1 className="mt-6 text-[32px] font-semibold leading-[1.1] tracking-[-0.035em]">{title}</h1>
       <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{intro}</p>
       <form onSubmit={submit} noValidate className="mt-7 space-y-4 rounded-card bg-surface p-5">
-        <Field label="Número de documento" hint={mode === "entrar" ? undefined : "El mismo que está en tu ficha de la clínica."}>
-          <Input value={form.document} onChange={set("document")} placeholder="V-12.345.678" autoComplete="username" autoCapitalize="characters" disabled={mode === "correo" && sent} />
+        <Field label="Número de documento" hint={mode === "entrar" ? undefined : "Tu número de cédula o pasaporte, como está en la clínica. Puedes escribirlo sin puntos ni letra."}>
+          <Input value={form.document} onChange={set("document")} placeholder="12345678" autoComplete="username" autoCapitalize="characters" disabled={mode === "correo" && sent} />
         </Field>
         {mode === "crear" ? (
-          <Field label="Código de activación">
-            <Input value={form.code} onChange={set("code")} placeholder="XXXX-XXXX" autoComplete="off" autoCapitalize="characters" className="tabular tracking-[0.12em]" />
+          <Field label="Código de activación" hint="8 letras y números. El guion da igual.">
+            <Input value={form.code} onChange={set("code")} placeholder="XXXX-XXXX" autoComplete="off" spellCheck={false} autoCapitalize="characters" className="tabular tracking-[0.12em]" />
           </Field>
         ) : null}
         {mode === "correo" && sent ? (
