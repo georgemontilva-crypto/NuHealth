@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne } from "drizzle-orm";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import path from "node:path";
 import {
   BUSY_APPOINTMENT_STATUSES,
@@ -28,6 +28,7 @@ import { audit } from "./audit";
 import { membershipStates } from "./plans";
 import { readSecretFile, writeSecretFile } from "./secrets";
 import { sha256 } from "./security";
+import { newTotpSecret } from "./totp";
 import { getSetting, setSetting } from "./settings";
 
 /**
@@ -42,7 +43,7 @@ export interface PortalSettings extends Omit<PortalSettingsInput, "key"> {
   lastError: string | null;
 }
 
-const DEFAULTS: PortalSettings = { enabled: false, url: "", emergencyPhone: "", ambulance: false, plans: false, booking: DEFAULT_PORTAL_BOOKING, lastSyncAt: null, lastError: null };
+const DEFAULTS: PortalSettings = { enabled: false, url: "", emergencyPhone: "", ambulance: false, plans: false, autoInvite: true, booking: DEFAULT_PORTAL_BOOKING, lastSyncAt: null, lastError: null };
 /** Quien actúa en la auditoría cuando la acción viene de la app. */
 const APP_USER = "app-del-paciente";
 
@@ -102,6 +103,30 @@ export async function freeSlots(db: Db, booking: PortalSettings["booking"], now 
 }
 
 /* ───────────── Lo que se sube ───────────── */
+
+/* ───────────── Acceso del paciente ───────────── */
+
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const CODE_DAYS = 7;
+export const cleanCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/**
+ * Deja al paciente invitado a la app y devuelve su código de activación (se muestra una sola vez).
+ * Con el código y su documento crea la cuenta; si dejó un correo, también puede crearla pidiendo
+ * un código a ese correo, sin pasar por recepción.
+ */
+export async function issueInvite(tx: Executor, patientId: string, invitedBy: string): Promise<{ code: string; expiresAt: Date }> {
+  const raw = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
+  const code = `${raw.slice(0, 4)}-${raw.slice(4)}`;
+  const expiresAt = new Date(Date.now() + CODE_DAYS * 86_400_000);
+  const values = { status: "invitado" as const, codeHash: sha256(cleanCode(code)), codeExpiresAt: expiresAt, invitedBy, invitedAt: new Date(), activatedAt: null, revokedAt: null };
+  await tx
+    .insert(portalAccess)
+    .values({ patientId, checkinSecret: newTotpSecret(), ...values })
+    // Al volver a invitar se renueva también el secreto de identidad.
+    .onConflictDoUpdate({ target: portalAccess.patientId, set: { ...values, checkinSecret: newTotpSecret(), checkinLastStep: null } });
+  return { code, expiresAt };
+}
 
 /* ───────────── Videollamadas ───────────── */
 
@@ -253,14 +278,16 @@ export async function buildSyncRequest(db: Db, settings: PortalSettings, now = n
     clinic: { name: c?.name ?? "", phone: c?.phone ?? "", address: c?.address ?? "", emergencyPhone: settings.emergencyPhone || c?.phone || "", ambulance: settings.ambulance, plans: settings.plans },
     booking: { enabled: settings.booking.enabled, allowVirtual: settings.booking.allowVirtual, ...booking },
     invites: access
-      .filter((row) => row.access.status === "invitado" && row.access.codeHash && row.access.codeExpiresAt && row.access.codeExpiresAt > now && row.patient.active)
-      .map((row) => ({ patientId: row.patient.id, document: normalizeDocument(row.patient.docType, row.patient.docNumber), codeHash: row.access.codeHash!, expiresAt: row.access.codeExpiresAt!.toISOString() })),
+      // Con el código vencido la invitación sigue sirviendo para quien dejó un correo: puede pedir el suyo allí.
+      .filter((row) => row.access.status === "invitado" && row.access.codeHash && row.access.codeExpiresAt && row.patient.active && row.patient.docNumber && (row.access.codeExpiresAt > now || Boolean(row.patient.email)))
+      .map((row) => ({ patientId: row.patient.id, document: normalizeDocument(row.patient.docType, row.patient.docNumber), codeHash: row.access.codeHash!, expiresAt: row.access.codeExpiresAt!.toISOString(), email: (row.patient.email ?? "").trim().toLowerCase() })),
     patients: active.map(({ access: a, patient: p }) => ({
       patientId: p.id,
       firstName: p.firstName,
       lastName: p.lastName,
       document: normalizeDocument(p.docType, p.docNumber),
       recordNumber: p.recordNumber,
+      email: (p.email ?? "").trim().toLowerCase(),
       checkinSecret: a.checkinSecret,
       appointments: appts
         .filter((x) => x.patientId === p.id)

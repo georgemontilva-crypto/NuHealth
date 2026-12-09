@@ -126,6 +126,8 @@ export const portalPatient = z.object({
   lastName: z.string().max(120),
   document: z.string().max(60),
   recordNumber: z.number().int(),
+  /** Correo registrado en la clínica, para recuperar el acceso. */
+  email: z.string().max(200).default(""),
   /** Secreto con el que la app genera el código de identidad que recepción comprueba. */
   checkinSecret: z.string().max(64),
   appointments: z.array(portalAppointment).max(200),
@@ -144,6 +146,8 @@ export const portalInvite = z.object({
   /** Hash SHA-256 del código de activación; el código en claro nunca sale de la clínica. */
   codeHash: z.string().length(64),
   expiresAt: iso,
+  /** Correo que el paciente dejó en la clínica: con él puede crear su cuenta sin el código. */
+  email: z.string().max(200).default(""),
 });
 
 /* Lo que el paciente pide desde la app y la clínica ejecuta. */
@@ -247,6 +251,8 @@ export const portalSettingsInput = z.object({
   ambulance: z.boolean().default(false),
   /** Ofrecer los planes de salud de la clínica en la app. */
   plans: z.boolean().default(false),
+  /** Dar acceso a la app a cada paciente nuevo en el momento de registrarlo. */
+  autoInvite: z.boolean().default(true),
   booking: z.object({
     enabled: z.boolean(),
     allowVirtual: z.boolean(),

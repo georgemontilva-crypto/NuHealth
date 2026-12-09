@@ -24,6 +24,14 @@ create table if not exists invites (
   expires_at timestamptz not null
 );
 create index if not exists invites_document_idx on invites (document);
+alter table invites add column if not exists email text not null default '';
+create table if not exists email_codes (
+  document text primary key,
+  patient_id uuid not null,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts integer not null default 0
+);
 create table if not exists patients (
   patient_id uuid primary key,
   data jsonb not null,

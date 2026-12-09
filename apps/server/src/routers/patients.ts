@@ -5,6 +5,7 @@ import { can, patientInput, type PatientInput, type Role } from "@nuhealth/share
 import type { Executor } from "../db/client";
 import { patients } from "../db/schema";
 import { audit } from "../lib/audit";
+import { getPortalSettings, issueInvite, kickPortalSync } from "../lib/portalSync";
 import { requireLicense, router, withPermission } from "../trpc";
 
 const view = withPermission("patients.view");
@@ -150,8 +151,15 @@ export const patientsRouter = router({
         entityId: created.id,
         detail: { recordNumber: created.recordNumber },
       });
-      return created;
-    });
+      // Con la app activada, el paciente sale del registro con su acceso: el código se entrega ahí mismo.
+      const portal = await getPortalSettings(tx);
+      if (portal.enabled && portal.autoInvite && row.docNumber) {
+        const invite = await issueInvite(tx, created.id, ctx.user.id);
+        await audit(tx, { user: ctx.user, action: "portal.invited", entity: "patient", entityId: created.id, detail: { recordNumber: created.recordNumber, alRegistrar: true } });
+        return { ...created, app: { code: invite.code, expiresAt: invite.expiresAt, byEmail: Boolean(row.email) } };
+      }
+      return { ...created, app: null };
+    }).finally(kickPortalSync);
   }),
 
   update: edit.input(z.object({ id: z.uuid(), data: patientInput })).mutation(async ({ ctx, input }) => {

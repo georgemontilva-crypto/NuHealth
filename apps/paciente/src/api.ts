@@ -123,6 +123,9 @@ async function call<T>(path: string, body?: unknown, token?: string | null): Pro
 
 export const api = {
   login: (document: string, password: string) => call<{ token: string }>("/api/login", { document, password }),
+  config: () => call<{ emailAccess: boolean }>("/api/config"),
+  emailCode: (document: string) => call<{ ok: true }>("/api/email-code", { document }),
+  emailActivate: (document: string, code: string, password: string) => call<{ token: string }>("/api/email-activate", { document, code, password }),
   activate: (document: string, code: string, password: string) => call<{ token: string }>("/api/activate", { document, code, password }),
   logout: (token: string) => call<{ ok: true }>("/api/logout", {}, token),
   me: (token: string) => call<Me>("/api/me", undefined, token),

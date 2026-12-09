@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Plus, Search, UsersRound, X } from "lucide-r
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import PatientForm, { EMPTY_PATIENT } from "../components/PatientForm";
+import { AppCodeModal } from "../components/PatientApp";
 import { Avatar, Badge, Button, Card, EmptyState, IconButton, Modal, PageHeader, Spinner } from "../components/ui";
 import { errorMessage, queryClient, useTRPC } from "../lib/api";
 import { age, formatDoc, personInitials, recordNo } from "../lib/format";
@@ -54,11 +55,14 @@ export default function Patients() {
       { replace: true },
     );
 
+  const [appCode, setAppCode] = useState<null | { patientId: string; code: string; expiresAt: Date; byEmail: boolean }>(null);
   const create = useMutation(
     trpc.patients.create.mutationOptions({
       onSuccess: async (created) => {
         await queryClient.invalidateQueries();
-        navigate(`/pacientes/${created.id}`, { replace: true });
+        // Con la app activada, el paciente sale del registro con su código: se entrega antes de seguir.
+        if (created.app) setAppCode({ patientId: created.id, code: created.app.code, expiresAt: new Date(created.app.expiresAt), byEmail: created.app.byEmail });
+        else navigate(`/pacientes/${created.id}`, { replace: true });
       },
     }),
   );
@@ -170,6 +174,7 @@ export default function Patients() {
           />
         </Modal>
       ) : null}
+      {appCode ? <AppCodeModal code={appCode.code} expiresAt={appCode.expiresAt} byEmail={appCode.byEmail} onClose={() => navigate(`/pacientes/${appCode.patientId}`, { replace: true })} /> : null}
     </>
   );
 }

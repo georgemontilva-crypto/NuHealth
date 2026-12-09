@@ -28,13 +28,13 @@ function Toggle({ label, text, checked, onChange }: { label: string; text: strin
 export function PatientAppCard() {
   const trpc = useTRPC();
   const settings = useQuery(trpc.portal.settings.queryOptions());
-  const [form, setForm] = useState<null | { enabled: boolean; url: string; key: string; emergencyPhone: string; ambulance: boolean; plans: boolean; booking: { enabled: boolean; allowVirtual: boolean; days: number[]; from: string; to: string; slotMinutes: number; daysAhead: number } }>(null);
+  const [form, setForm] = useState<null | { enabled: boolean; url: string; key: string; emergencyPhone: string; ambulance: boolean; plans: boolean; autoInvite: boolean; booking: { enabled: boolean; allowVirtual: boolean; days: number[]; from: string; to: string; slotMinutes: number; daysAhead: number } }>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (settings.data && !form) {
-      const { enabled, url, emergencyPhone, ambulance, plans, booking } = settings.data;
-      setForm({ enabled, url, key: "", emergencyPhone, ambulance, plans, booking });
+      const { enabled, url, emergencyPhone, ambulance, plans, autoInvite, booking } = settings.data;
+      setForm({ enabled, url, key: "", emergencyPhone, ambulance, plans, autoInvite, booking });
     }
   }, [settings.data, form]);
 
@@ -87,6 +87,12 @@ export function PatientAppCard() {
             </Field>
           </div>
 
+          <Toggle
+            label="Dar acceso al registrar al paciente"
+            text="Cada paciente nuevo sale del registro con su código de activación en pantalla, sin pasos extra. Si dejó un correo, también puede crear su cuenta él mismo desde la app."
+            checked={form.autoInvite}
+            onChange={(autoInvite) => patch({ autoInvite })}
+          />
           <Toggle
             label="Atender solicitudes de ambulancia"
             text="El paciente envía su ubicación desde la app y aquí salta un aviso en todas las pantallas. Actívalo solo si siempre hay alguien frente al sistema que pueda responder; si no, la app solo ofrece llamar."
@@ -281,6 +287,29 @@ function Approvals({ patientId }: { patientId: string }) {
   );
 }
 
+/** El código de activación, para dictarlo o mostrarlo al paciente. Se ve una sola vez. */
+export function AppCodeModal({ code, expiresAt, byEmail, onClose }: { code: string; expiresAt: Date; byEmail: boolean; onClose: () => void }) {
+  const trpc = useTRPC();
+  const settings = useQuery(trpc.portal.address.queryOptions());
+  return (
+    <Modal title="Acceso a la app del paciente" onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-sm leading-relaxed text-ink-2">Entrégale este código al paciente. Se muestra una sola vez · vence el {formatDateTime(expiresAt)}</p>
+        <p className="tabular rounded-[20px] bg-field py-6 text-center text-[34px] font-semibold tracking-[0.12em]">{code}</p>
+        <ol className="list-decimal space-y-1 pl-5 text-sm leading-relaxed text-ink-2">
+          <li>Abre {settings.data?.url ? <span className="font-medium text-ink">{settings.data.url.replace(/^https?:\/\//, "")}</span> : "la app"} en su teléfono.</li>
+          <li>Toca “Tengo un código de activación”.</li>
+          <li>Escribe su documento, este código y la contraseña que quiera.</li>
+        </ol>
+        {byEmail ? <p className="rounded-2xl bg-field px-4 py-3 text-sm leading-relaxed">Como dejó su correo, también puede crear la cuenta más tarde sin este código: en la app toca “Olvidé mi contraseña o no tengo código” y le llega uno a su correo.</p> : null}
+        <div className="flex justify-end">
+          <Button onClick={onClose}>Listo</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /** Ficha del paciente: entregar o retirar el acceso a la app y comprobar su identidad. */
 export function PatientAppAccess({ patientId }: { patientId: string }) {
   const trpc = useTRPC();
@@ -297,7 +326,20 @@ export function PatientAppAccess({ patientId }: { patientId: string }) {
   const revoke = useMutation(trpc.portal.revoke.mutationOptions({ onSuccess: () => (setRevoking(false), refresh()) }));
   const checkin = useMutation(trpc.portal.checkin.mutationOptions());
 
-  if (!allowed || !access.data?.available) return null;
+  if (!allowed || !access.data) return null;
+  // Sin la app activada no hay nada que entregar; a quien puede activarla se le dice dónde.
+  if (!access.data.available) {
+    if (!can("clinic.manage")) return null;
+    return (
+      <Card>
+        <CardTitle>App del paciente</CardTitle>
+        <p className="text-sm leading-relaxed text-ink-2">Con la app, el paciente ve sus resultados y pide citas desde su teléfono. Todavía no está activada en esta clínica.</p>
+        <Link to="/ajustes" className="mt-3 inline-flex h-10 items-center rounded-full bg-field px-4 text-sm font-medium">
+          Activarla en Ajustes
+        </Link>
+      </Card>
+    );
+  }
   const status = access.data.status;
   const closeCheck = () => {
     setChecking(false);
@@ -346,18 +388,7 @@ export function PatientAppAccess({ patientId }: { patientId: string }) {
 
       {status === "activo" ? <Approvals patientId={patientId} /> : null}
 
-      {code ? (
-        <Modal title="Código de activación" onClose={() => setCode(null)}>
-          <div className="space-y-4">
-            <p className="text-sm leading-relaxed text-ink-2">Díctaselo o muéstraselo al paciente. Se muestra una sola vez y vence el {formatDateTime(code.expiresAt)}.</p>
-            <p className="tabular rounded-[20px] bg-field py-6 text-center text-[34px] font-semibold tracking-[0.12em]">{code.code}</p>
-            <p className="text-sm leading-relaxed text-ink-2">En la app elige “Crear mi cuenta”, escribe su número de documento, este código y una contraseña.</p>
-            <div className="flex justify-end">
-              <Button onClick={() => setCode(null)}>Listo</Button>
-            </div>
-          </div>
-        </Modal>
-      ) : null}
+      {code ? <AppCodeModal code={code.code} expiresAt={code.expiresAt} byEmail={false} onClose={() => setCode(null)} /> : null}
 
       {checking ? (
         <Modal title="Comprobar identidad" onClose={closeCheck}>

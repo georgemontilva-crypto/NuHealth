@@ -16,6 +16,7 @@ import { openStore, type Store } from "../src/db";
 const KEY = "clave-de-enlace-de-prueba-0123456789";
 const PASSWORD = "ClaveSegura2026";
 
+const outbox: { to: string; subject: string; text: string }[] = [];
 let clinic: TestEnv;
 let store: Store;
 let server: http.Server;
@@ -49,7 +50,7 @@ beforeAll(async () => {
   } else {
     store = await openStore({ memory: true });
   }
-  server = http.createServer(createPortal(store, { syncKey: KEY, uiDir: null, sessionDays: 30 })).listen(0, "127.0.0.1");
+  server = http.createServer(createPortal(store, { syncKey: KEY, uiDir: null, sessionDays: 30, mailer: async (mail) => void outbox.push(mail) })).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -79,7 +80,7 @@ describe("enlace entre la clínica y la app", () => {
   it("una clave de enlace equivocada no entra", async () => {
     const admin = await clinic.callerFor(adminToken);
     const settings = await admin.portal.settings();
-    await admin.portal.save({ ...settings, enabled: true, url: base, key: "clave-equivocada-0000000000000", emergencyPhone: "0212-5550911", booking: { ...settings.booking, days: [0, 1, 2, 3, 4, 5, 6], from: "07:00", to: "19:00" } });
+    await admin.portal.save({ ...settings, autoInvite: false, enabled: true, url: base, key: "clave-equivocada-0000000000000", emergencyPhone: "0212-5550911", booking: { ...settings.booking, days: [0, 1, 2, 3, 4, 5, 6], from: "07:00", to: "19:00" } });
     expect(await sync()).toMatchObject({ ok: false, error: "El servicio de la app rechazó la clave de enlace." });
     expect((await api("/api/sync", { method: "POST", body: {} })).status).toBe(401);
 
@@ -524,15 +525,69 @@ describe("enlace entre la clínica y la app", () => {
     expect(fromElsewhere.headers.get("access-control-allow-origin")).toBeNull();
   });
 
+  it("al registrar un paciente sale con su código, y con su correo crea la cuenta y recupera la contraseña", async () => {
+    const admin = await clinic.callerFor(adminToken);
+    expect((await api("/api/config")).body).toEqual({ emailAccess: true });
+    // Con el acceso automático apagado, registrar no entrega código.
+    expect((await admin.patients.create({ ...SAMPLE_PATIENT, docNumber: "4.000.001" })).app).toBeNull();
+    await admin.portal.save({ ...(await admin.portal.settings()), key: "", autoInvite: true });
+    const ana = await admin.patients.create({ ...SAMPLE_PATIENT, docNumber: "5.111.222", firstName: "Ana", lastName: "Torres", email: "Ana.Torres@Correo.com" });
+    expect(ana.app?.code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    expect(ana.app?.byEmail).toBe(true);
+    expect((await admin.portal.access({ patientId: ana.id })).status).toBe("invitado");
+    await sync();
+
+    // Pide el código por correo, sin pasar por recepción.
+    outbox.length = 0;
+    expect((await api("/api/email-code", { body: { document: "V-5.111.222" } })).body).toEqual({ ok: true });
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]!.to).toBe("ana.torres@correo.com");
+    const code = /\b(\d{6})\b/.exec(outbox[0]!.text)![1]!;
+    expect(outbox[0]!.subject).toContain(code);
+    // Un documento que no existe recibe la misma respuesta y ningún correo.
+    expect((await api("/api/email-code", { body: { document: "V-77.777.777" } })).body).toEqual({ ok: true });
+    expect(outbox).toHaveLength(1);
+    // En la nube el código queda solo como huella.
+    expect(JSON.stringify((await store.query("select * from email_codes")).rows)).not.toContain(code);
+
+    expect((await api("/api/email-activate", { body: { document: "V-5.111.222", code: "000000", password: PASSWORD } })).status).toBe(400);
+    const activated = await api("/api/email-activate", { body: { document: "V-5.111.222", code, password: PASSWORD } });
+    expect(activated.status).toBe(200);
+    expect((await api("/api/email-activate", { body: { document: "V-5.111.222", code, password: PASSWORD } })).status).toBe(400);
+    await sync();
+    expect((await admin.portal.access({ patientId: ana.id })).status).toBe("activo");
+    expect((await api("/api/me", { token: activated.body.token })).body.patient).toMatchObject({ firstName: "Ana", lastName: "Torres" });
+
+    // Olvidó la contraseña: otro código al correo, y la sesión anterior deja de valer.
+    outbox.length = 0;
+    await api("/api/email-code", { body: { document: "V-5.111.222" } });
+    const again = /\b(\d{6})\b/.exec(outbox[0]!.text)![1]!;
+    const reset = await api("/api/email-activate", { body: { document: "V-5.111.222", code: again, password: "OtraClave2027x" } });
+    expect(reset.status).toBe(200);
+    expect((await api("/api/me", { token: activated.body.token })).status).toBe(401);
+    expect((await api("/api/login", { body: { document: "V-5.111.222", password: "OtraClave2027x" } })).status).toBe(200);
+    expect((await api("/api/login", { body: { document: "V-5.111.222", password: PASSWORD } })).status).toBe(401);
+
+    // No se pueden pedir códigos sin parar.
+    await api("/api/email-code", { body: { document: "V-5.111.222" } });
+    expect((await api("/api/email-code", { body: { document: "V-5.111.222" } })).status).toBe(429);
+
+    // Sin correo en la ficha no hay correo que enviar; y al retirar el acceso, tampoco.
+    await admin.portal.revoke({ patientId: ana.id });
+    await sync();
+    expect((await api("/api/login", { body: { document: "V-5.111.222", password: "OtraClave2027x" } })).status).toBe(401);
+  });
+
   it("al retirar el acceso, la cuenta y sus datos desaparecen de la nube", async () => {
     const admin = await clinic.callerFor(adminToken);
     await admin.portal.revoke({ patientId: maria });
     await sync();
     expect((await api("/api/me", { token: mariaToken })).status).toBe(401);
     expect((await api("/api/login", { body: { document: "V-12.345.678", password: PASSWORD } })).status).toBe(401);
-    for (const table of ["patients", "accounts", "sessions", "actions", "invites"]) {
+    for (const table of ["patients", "accounts", "sessions", "actions"]) {
       expect((await store.query(`select 1 from ${table}`)).rows).toHaveLength(0);
     }
+    expect((await store.query("select 1 from invites where patient_id = $1", [maria])).rows).toHaveLength(0);
     // Se le puede dar acceso de nuevo, con un código nuevo.
     const invite = await admin.portal.invite({ patientId: maria });
     expect(invite.code).not.toBe(mariaCode);

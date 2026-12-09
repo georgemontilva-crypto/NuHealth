@@ -1,23 +1,19 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gte, inArray, isNull, ne, or } from "drizzle-orm";
-import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { can, formatMoney, portalSettingsInput } from "@nuhealth/shared";
 import { appointments, certificates, chargeItems, charges, emergencyRequests, patients, portalAccess, portalApprovals } from "../db/schema";
 import { audit } from "../lib/audit";
-import { ROOM_EARLY_MINUTES, chargeHash, consentHash, describeApprovals, ensureVideoKey, getPortalSettings, kickPortalSync, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
+import { ROOM_EARLY_MINUTES, chargeHash, consentHash, describeApprovals, ensureVideoKey, getPortalSettings, issueInvite, kickPortalSync, readPortalKey, syncOnce, writePortalKey } from "../lib/portalSync";
 import { sha256 } from "../lib/security";
 import { setSetting } from "../lib/settings";
-import { newTotpSecret, verifyTotp } from "../lib/totp";
+import { verifyTotp } from "../lib/totp";
 import { requireLicense, router, withPermission } from "../trpc";
 
 const manage = withPermission("clinic.manage").use(requireLicense);
 const invite = withPermission("portal.invite").use(requireLicense);
 const see = withPermission("portal.invite");
 
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const CODE_DAYS = 7;
-const cleanCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 export const portalRouter = router({
   /** Configuración y estado del enlace con la app del paciente. La clave nunca se devuelve. */
@@ -71,19 +67,14 @@ export const portalRouter = router({
       const [current] = await tx.select().from(portalAccess).where(eq(portalAccess.patientId, input.patientId)).limit(1);
       if (current?.status === "activo") throw new TRPCError({ code: "BAD_REQUEST", message: "El paciente ya tiene su cuenta activa. Para darle un código nuevo, primero retira su acceso." });
 
-      const raw = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
-      const code = `${raw.slice(0, 4)}-${raw.slice(4)}`;
-      const expiresAt = new Date(Date.now() + CODE_DAYS * 86_400_000);
-      const values = { status: "invitado" as const, codeHash: sha256(cleanCode(code)), codeExpiresAt: expiresAt, invitedBy: ctx.user.id, invitedAt: new Date(), activatedAt: null, revokedAt: null };
-      await tx
-        .insert(portalAccess)
-        .values({ patientId: input.patientId, checkinSecret: newTotpSecret(), ...values })
-        // Al volver a invitar se renueva también el secreto de identidad.
-        .onConflictDoUpdate({ target: portalAccess.patientId, set: { ...values, checkinSecret: newTotpSecret(), checkinLastStep: null } });
+      const { code, expiresAt } = await issueInvite(tx, input.patientId, ctx.user.id);
       await audit(tx, { user: ctx.user, action: "portal.invited", entity: "patient", entityId: input.patientId, detail: { recordNumber: patient.recordNumber } });
       return { code, expiresAt };
     }).finally(kickPortalSync),
   ),
+
+  /** Dirección de la app, para indicársela al paciente junto con su código. */
+  address: see.query(async ({ ctx }) => ({ url: (await getPortalSettings(ctx.db)).url })),
 
   /** Retira el acceso: la cuenta del paciente deja de funcionar en la siguiente sincronización. */
   revoke: invite.input(z.object({ patientId: z.uuid() })).mutation(({ ctx, input }) =>

@@ -20,29 +20,51 @@ function Mark() {
   return <img src="/favicon.svg" alt="" className="size-14 rounded-[16px]" />;
 }
 
-/** Entrar, o crear la cuenta con el código que entrega la clínica. */
+const validPassword = (p: string) => p.length >= 10 && /[A-Za-zÁÉÍÓÚáéíóúÑñ]/.test(p) && /[0-9]/.test(p);
+
+/**
+ * Entrar, o crear la cuenta. Hay dos caminos para crearla: con el código que entrega la clínica,
+ * o pidiendo un código al correo que el paciente dejó allí (que también sirve si olvidó la contraseña).
+ */
 function Access({ onToken }: { onToken: (token: string) => void }) {
-  const [mode, setMode] = useState<"entrar" | "crear">("entrar");
+  const [mode, setMode] = useState<"entrar" | "crear" | "correo">("entrar");
   const [form, setForm] = useState({ document: "", code: "", password: "", repeat: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [emailAccess, setEmailAccess] = useState(false);
+  const [sent, setSent] = useState(false);
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => {
     setError(null);
     setForm((f) => ({ ...f, [key]: e.target.value }));
   };
+  const go = (next: typeof mode) => {
+    setError(null);
+    setSent(false);
+    setForm((f) => ({ ...f, code: "", password: "", repeat: "" }));
+    setMode(next);
+  };
+  useEffect(() => {
+    api.config().then((c) => setEmailAccess(c.emailAccess), () => undefined);
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!form.document.trim()) return setError("Escribe tu número de documento.");
-    if (mode === "crear") {
-      if (form.code.replace(/[^a-z0-9]/gi, "").length < 8) return setError("Escribe el código de 8 caracteres que te dieron en la clínica.");
-      if (form.password.length < 10 || !/[A-Za-zÁÉÍÓÚáéíóúÑñ]/.test(form.password) || !/[0-9]/.test(form.password)) return setError("La contraseña necesita al menos 10 caracteres, con letras y números.");
-      if (form.password !== form.repeat) return setError("Las dos contraseñas no coinciden.");
-    } else if (!form.password) return setError("Escribe tu contraseña.");
+    const creating = mode === "crear" || (mode === "correo" && sent);
+    if (mode === "crear" && form.code.replace(/[^a-z0-9]/gi, "").length < 8) return setError("Escribe el código de 8 caracteres que te dieron en la clínica.");
+    if (mode === "correo" && sent && form.code.replace(/\D/g, "").length !== 6) return setError("Escribe los 6 números que te llegaron al correo.");
+    if (creating && !validPassword(form.password)) return setError("La contraseña necesita al menos 10 caracteres, con letras y números.");
+    if (creating && form.password !== form.repeat) return setError("Las dos contraseñas no coinciden.");
+    if (mode === "entrar" && !form.password) return setError("Escribe tu contraseña.");
     setBusy(true);
     try {
-      const { token } = mode === "crear" ? await api.activate(form.document, form.code, form.password) : await api.login(form.document, form.password);
-      onToken(token);
+      if (mode === "correo" && !sent) {
+        await api.emailCode(form.document);
+        setSent(true);
+      } else {
+        const { token } = mode === "crear" ? await api.activate(form.document, form.code, form.password) : mode === "correo" ? await api.emailActivate(form.document, form.code, form.password) : await api.login(form.document, form.password);
+        onToken(token);
+      }
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Algo falló. Intenta de nuevo.");
     } finally {
@@ -50,47 +72,89 @@ function Access({ onToken }: { onToken: (token: string) => void }) {
     }
   };
 
+  const title = mode === "entrar" ? "Entra a tu cuenta" : mode === "crear" ? "Crea tu cuenta" : sent ? "Revisa tu correo" : "Usar mi correo";
+  const intro =
+    mode === "entrar"
+      ? "Tus resultados, tus citas y tu código de identidad en la clínica."
+      : mode === "crear"
+        ? "Con el código de activación que te entregaron al registrarte en la clínica."
+        : sent
+          ? "Si tu documento está registrado y dejaste un correo en la clínica, te enviamos un código de 6 números. Vale 15 minutos."
+          : "Te enviamos un código al correo que dejaste en la clínica. Sirve para crear tu cuenta o para cambiar la contraseña si la olvidaste.";
+
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-10">
       <Mark />
-      <h1 className="mt-6 text-[32px] font-semibold leading-[1.1] tracking-[-0.035em]">{mode === "entrar" ? "Entra a tu cuenta" : "Crea tu cuenta"}</h1>
-      <p className="mt-2 text-[15px] leading-relaxed text-ink-2">
-        {mode === "entrar" ? "Tus resultados, tus citas y tu código de identidad en la clínica." : "Necesitas el código de activación que te entregan en la recepción de la clínica."}
-      </p>
+      <h1 className="mt-6 text-[32px] font-semibold leading-[1.1] tracking-[-0.035em]">{title}</h1>
+      <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{intro}</p>
       <form onSubmit={submit} noValidate className="mt-7 space-y-4 rounded-card bg-surface p-5">
-        <Field label="Número de documento" hint={mode === "crear" ? "El mismo que está en tu ficha de la clínica." : undefined}>
-          <Input value={form.document} onChange={set("document")} placeholder="V-12.345.678" autoComplete="username" autoCapitalize="characters" />
+        <Field label="Número de documento" hint={mode === "entrar" ? undefined : "El mismo que está en tu ficha de la clínica."}>
+          <Input value={form.document} onChange={set("document")} placeholder="V-12.345.678" autoComplete="username" autoCapitalize="characters" disabled={mode === "correo" && sent} />
         </Field>
         {mode === "crear" ? (
           <Field label="Código de activación">
-            <Input value={form.code} onChange={set("code")} placeholder="XXXX-XXXX" autoComplete="one-time-code" autoCapitalize="characters" className="tabular tracking-[0.12em]" />
+            <Input value={form.code} onChange={set("code")} placeholder="XXXX-XXXX" autoComplete="off" autoCapitalize="characters" className="tabular tracking-[0.12em]" />
           </Field>
         ) : null}
-        <Field label={mode === "crear" ? "Elige una contraseña" : "Contraseña"} hint={mode === "crear" ? "Al menos 10 caracteres, con letras y números." : undefined}>
-          <Input type="password" value={form.password} onChange={set("password")} autoComplete={mode === "crear" ? "new-password" : "current-password"} />
-        </Field>
-        {mode === "crear" ? (
+        {mode === "correo" && sent ? (
+          <Field label="Código que llegó a tu correo">
+            <Input value={form.code} onChange={set("code")} placeholder="000000" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="tabular tracking-[0.3em]" />
+          </Field>
+        ) : null}
+        {mode === "entrar" || mode === "crear" || sent ? (
+          <Field label={mode === "entrar" ? "Contraseña" : "Elige una contraseña"} hint={mode === "entrar" ? undefined : "Al menos 10 caracteres, con letras y números."}>
+            <Input type="password" value={form.password} onChange={set("password")} autoComplete={mode === "entrar" ? "current-password" : "new-password"} />
+          </Field>
+        ) : null}
+        {mode === "crear" || (mode === "correo" && sent) ? (
           <Field label="Repite la contraseña">
             <Input type="password" value={form.repeat} onChange={set("repeat")} autoComplete="new-password" />
           </Field>
         ) : null}
         {error ? <Notice>{error}</Notice> : null}
         <Button type="submit" loading={busy}>
-          {mode === "entrar" ? "Entrar" : "Crear mi cuenta"}
+          {mode === "entrar" ? "Entrar" : mode === "crear" ? "Crear mi cuenta" : sent ? "Guardar y entrar" : "Enviarme el código"}
         </Button>
       </form>
-      <Button
-        variant="surface"
-        className="mt-3"
-        onClick={() => {
-          setError(null);
-          setMode(mode === "entrar" ? "crear" : "entrar");
-        }}
-      >
-        {mode === "entrar" ? "Tengo un código de activación" : "Ya tengo cuenta"}
-      </Button>
+
+      <div className="mt-3 space-y-2">
+        {mode === "entrar" ? (
+          <>
+            <Button variant="surface" onClick={() => go("crear")}>
+              Tengo un código de activación
+            </Button>
+            {emailAccess ? (
+              <Button variant="surface" onClick={() => go("correo")}>
+                Olvidé mi contraseña o no tengo código
+              </Button>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {mode === "crear" && emailAccess ? (
+              <Button variant="surface" onClick={() => go("correo")}>
+                No tengo el código: usar mi correo
+              </Button>
+            ) : null}
+            {mode === "correo" && sent ? (
+              <Button variant="surface" onClick={() => go("correo")}>
+                No me llegó: pedir otro
+              </Button>
+            ) : null}
+            <Button variant="surface" onClick={() => go("entrar")}>
+              Ya tengo cuenta
+            </Button>
+          </>
+        )}
+      </div>
       <p className="mt-6 text-[13px] leading-relaxed text-ink-3">
-        {mode === "entrar" ? "¿Olvidaste tu contraseña? Pide un código nuevo en la recepción de la clínica y crea tu cuenta otra vez." : "El código vence a los 7 días y sirve una sola vez."}
+        {mode === "correo"
+          ? "Si no te llega, revisa la carpeta de correo no deseado. Si no dejaste un correo en la clínica, pide tu código en recepción."
+          : mode === "crear"
+            ? "El código vence a los 7 días y sirve una sola vez."
+            : emailAccess
+              ? "Tu cuenta la habilita la clínica cuando te registras como paciente."
+              : "¿Olvidaste tu contraseña? Pide un código nuevo en la recepción de la clínica y crea tu cuenta otra vez."}
       </p>
     </main>
   );

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createPortal } from "./app";
 import { parseIceServers } from "./call";
 import { openStore } from "./db";
+import { mailerFromEnv } from "./mail";
 
 try {
   process.loadEnvFile();
@@ -23,12 +24,14 @@ if (syncKey && syncKey.length < 24) {
 const store = await openStore({ databaseUrl: process.env.DATABASE_URL, dataDir: path.resolve(process.env.PORTAL_DATA_DIR ?? "data-portal") });
 const port = Number(process.env.PORT ?? 4500);
 const iceServers = parseIceServers(process.env.PORTAL_ICE_SERVERS);
-const app = createPortal(store, { syncKey: syncKey || null, uiDir, sessionDays: 30, iceServers, appOrigins: process.env.PORTAL_APP_ORIGINS ? process.env.PORTAL_APP_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean) : undefined });
+const mailer = mailerFromEnv(process.env);
+const app = createPortal(store, { syncKey: syncKey || null, uiDir, sessionDays: 30, iceServers, mailer, appOrigins: process.env.PORTAL_APP_ORIGINS ? process.env.PORTAL_APP_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean) : undefined });
 const server = app.listen(port, "0.0.0.0", () => {
   console.log(`\nApp del paciente · servicio en el puerto ${port}`);
   console.log(`  Base de datos: ${process.env.DATABASE_URL ? "PostgreSQL" : "embebida (solo para desarrollo)"}`);
   console.log(syncKey ? "  Clave de enlace configurada." : "  FALTA la clave de enlace (PORTAL_SYNC_KEY): la clínica no podrá sincronizar.");
   console.log(iceServers.some((s) => [s.urls].flat().some((u) => u.startsWith("turn"))) ? "  Videollamadas: con servidor de relevo (TURN)." : "  Videollamadas: sin servidor de relevo (TURN); en algunas redes móviles no conectarán.");
+  console.log(mailer ? "  Correo configurado: los pacientes pueden crear su cuenta y recuperar su contraseña por correo." : "  Sin correo (RESEND_API_KEY y PORTAL_EMAIL_FROM): la cuenta se crea solo con el código de la clínica.");
   if (!uiDir) console.log("  La app web no está compilada: ejecuta `npm run build -w @nuhealth/portal`.");
 });
 

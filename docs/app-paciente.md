@@ -54,14 +54,32 @@ ahora» confirma que el enlace funciona.
 
 ### 3. Dar acceso a un paciente
 
-En la ficha del paciente: **App del paciente → Dar acceso a la app**. Sale un código de 8 caracteres
-que se le entrega **en persona, después de ver su documento**. Vale 7 días y una sola vez.
+**Al registrarlo.** Con la app activada, cada paciente nuevo sale del registro con su código de
+activación en pantalla: se le entrega ahí mismo, con su documento a la vista. (Se apaga en Ajustes →
+App del paciente → «Dar acceso al registrar al paciente».) A un paciente que ya existía se le da
+desde su ficha: **App del paciente → Dar acceso a la app**.
 
-El paciente abre la dirección del servicio en su teléfono, elige «Tengo un código de activación»,
-escribe su documento, el código y una contraseña. Después puede añadir la app a la pantalla de
-inicio (en iPhone: Compartir → Añadir a inicio; en Android: Instalar aplicación).
+El paciente abre la dirección del servicio en su teléfono, toca «Tengo un código de activación»,
+escribe su documento, el código (vale 7 días y una sola vez) y una contraseña. Después puede añadir
+la app a la pantalla de inicio.
 
-Si olvida la contraseña, se le genera otro código y crea la cuenta de nuevo.
+**Por correo (opcional).** Si el servicio tiene el correo configurado y el paciente dejó el suyo en
+la clínica, puede crear la cuenta él mismo, sin el código: en la app toca «Olvidé mi contraseña o no
+tengo código», escribe su documento y le llega un código de 6 números que vale 15 minutos. Lo mismo
+sirve para cambiar una contraseña olvidada. Solo funciona para pacientes a quienes la clínica ya dio
+acceso.
+
+Para activarlo, en el servicio (Railway → Variables):
+
+| Variable | Valor |
+| --- | --- |
+| `RESEND_API_KEY` | La clave de una cuenta de [Resend](https://resend.com) (tiene plan gratuito). |
+| `PORTAL_EMAIL_FROM` | Remitente, con un dominio verificado en Resend: `Mi Clínica <no-responder@miclinica.com>` |
+
+Con el correo, la cuenta queda tan protegida como el correo del paciente: quien entre a ese buzón y
+sepa su documento puede entrar a la app. Por eso el correo debe ser el que el paciente dio en
+persona, y conviene confirmarlo al registrarlo.
+
 **Retirar acceso** borra su cuenta y sus datos del servicio en la siguiente sincronización.
 
 ### 4. Comprobar identidad en recepción

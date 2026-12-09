@@ -1,6 +1,6 @@
 import { hash, verify } from "@node-rs/argon2";
 import express, { type Express, type Request, type Response } from "express";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -23,6 +23,7 @@ import {
 } from "@nuhealth/shared";
 import { type IceServer, mountCalls } from "./call";
 import type { Sql, Store } from "./db";
+import type { Mailer } from "./mail";
 
 export interface PortalConfig {
   /** Clave de enlace: la misma que se escribe en NuHealth. Sin ella, la clínica no puede sincronizar. */
@@ -30,6 +31,8 @@ export interface PortalConfig {
   /** Carpeta con la app web compilada. */
   uiDir: string | null;
   sessionDays: number;
+  /** Envío de correos. Sin él, la app no ofrece crear la cuenta ni recuperar la contraseña por correo. */
+  mailer?: Mailer | null;
   /** Orígenes de la app instalada (Android e iPhone), que llama a este servicio desde fuera de la página. */
   appOrigins?: string[];
   /** Servidores con los que los dos teléfonos se encuentran para la videollamada (STUN y TURN). */
@@ -161,13 +164,14 @@ export function createPortal(store: Store, config: PortalConfig): Express {
           await sql.query("delete from accounts where patient_id = $1", [patientId]);
           await sql.query("delete from patients where patient_id = $1", [patientId]);
           await sql.query("delete from invites where patient_id = $1", [patientId]);
+          await sql.query("delete from email_codes where patient_id = $1", [patientId]);
           await sql.query("delete from actions where patient_id = $1", [patientId]);
         }
 
         // Invitaciones vigentes: se reemplazan por las que manda la clínica.
         await sql.query("delete from invites");
         for (const invite of body.invites) {
-          await sql.query("insert into invites (patient_id, document, code_hash, expires_at) values ($1, $2, $3, $4)", [invite.patientId, invite.document, invite.codeHash, invite.expiresAt]);
+          await sql.query("insert into invites (patient_id, document, code_hash, expires_at, email) values ($1, $2, $3, $4, $5)", [invite.patientId, invite.document, invite.codeHash, invite.expiresAt, invite.email]);
         }
 
         // Lo que cada paciente puede ver. Lo que la clínica dejó de enviar se borra.
@@ -255,6 +259,90 @@ export function createPortal(store: Store, config: PortalConfig): Express {
       if (!token) {
         attempts.fail(req, document);
         return fail(res, 400, "El documento o el código no coinciden, o el código ya venció. Pide uno nuevo en la clínica.");
+      }
+      res.json({ token });
+    }),
+  );
+
+  /* ───────────── Acceso por correo ───────────── */
+
+  const byEmail = new Throttle(3, 15 * 60_000);
+  const EMAIL_CODE_MINUTES = 15;
+
+  /** Qué ofrece este servicio, para que la app muestre solo lo que funciona. */
+  app.get("/api/config", (_req, res) => {
+    res.json({ emailAccess: Boolean(config.mailer) });
+  });
+
+  /**
+   * Envía un código al correo que el paciente dejó en la clínica. Sirve para crear la cuenta sin
+   * pasar por recepción y para recuperar una contraseña olvidada. La respuesta es siempre la
+   * misma, exista o no el documento, para no revelar quién es paciente.
+   */
+  app.post(
+    "/api/email-code",
+    json,
+    handle(async (req, res) => {
+      if (!config.mailer) return fail(res, 404, "Este servicio no envía correos.");
+      const input = z.object({ document: z.string().trim().min(4, "Escribe tu documento").max(40) }).parse(req.body);
+      const document = cleanDocument(input.document);
+      if (byEmail.blocked(document) || byAddress.blocked(req.ip ?? "")) return fail(res, 429, "Ya pediste varios códigos. Espera 15 minutos y vuelve a probar.");
+      byEmail.fail(document);
+      byAddress.fail(req.ip ?? "");
+
+      // Quien tiene una invitación de la clínica o ya tiene cuenta, y dejó un correo.
+      const invited = (await store.query<{ patient_id: string; email: string }>("select patient_id, email from invites where document = $1", [document])).rows[0];
+      const account = (await store.query<{ patient_id: string; email: string | null }>("select a.patient_id, p.data->>'email' as email from accounts a left join patients p on p.patient_id = a.patient_id where a.document = $1", [document])).rows[0];
+      const target = account?.email ? { patientId: account.patient_id, email: account.email } : invited?.email ? { patientId: invited.patient_id, email: invited.email } : null;
+      if (target) {
+        const code = String(randomInt(1_000_000)).padStart(6, "0");
+        await store.query(
+          "insert into email_codes (document, patient_id, code_hash, expires_at, attempts) values ($1, $2, $3, now() + make_interval(mins => $4), 0) on conflict (document) do update set patient_id = excluded.patient_id, code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0",
+          [document, target.patientId, sha256(`${document}|${code}`), EMAIL_CODE_MINUTES],
+        );
+        const clinic = await getMeta<z.infer<typeof portalClinic>>(store, "clinic");
+        const name = clinic?.name || "tu clínica";
+        await config
+          .mailer({
+            to: target.email,
+            subject: `${code} es tu código de ${name}`,
+            text: `Tu código para entrar a la app de ${name} es:\n\n${code}\n\nVale ${EMAIL_CODE_MINUTES} minutos y sirve una sola vez. Escríbelo en la app junto con tu documento y la contraseña que quieras usar.\n\nSi no lo pediste tú, no hagas nada: sin este código nadie puede entrar a tu cuenta.${clinic?.phone ? ` Ante cualquier duda, llama a la clínica al ${clinic.phone}.` : ""}`,
+          })
+          .catch((error: unknown) => console.error("No se pudo enviar el correo:", error));
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  /** Con el código del correo, crea la cuenta o cambia la contraseña, y entra. */
+  app.post(
+    "/api/email-activate",
+    json,
+    handle(async (req, res) => {
+      const input = z.object({ document: z.string().trim().min(4).max(40), code: z.string().trim().min(6, "Escribe el código de 6 números").max(12), password: passwordSchema }).parse(req.body);
+      const document = cleanDocument(input.document);
+      if (attempts.blocked(req, document)) return fail(res, 429, "Demasiados intentos. Espera 15 minutos y vuelve a probar.");
+      const token = await store.tx(async (sql) => {
+        const row = (await sql.query<{ patient_id: string; code_hash: string; expires_at: Date; attempts: number }>("select patient_id, code_hash, expires_at, attempts from email_codes where document = $1", [document])).rows[0];
+        if (!row || new Date(row.expires_at) < new Date() || row.attempts >= 5) return null;
+        if (row.code_hash !== sha256(`${document}|${input.code.replace(/\D/g, "")}`)) {
+          await sql.query("update email_codes set attempts = attempts + 1 where document = $1", [document]);
+          return null;
+        }
+        // Sigue teniendo derecho: una invitación viva o una cuenta que la clínica no ha retirado.
+        const invited = (await sql.query("select 1 from invites where patient_id = $1", [row.patient_id])).rows[0];
+        const existing = (await sql.query("select 1 from accounts where patient_id = $1", [row.patient_id])).rows[0];
+        await sql.query("delete from email_codes where document = $1", [document]);
+        if (!invited && !existing) return null;
+        // La cuenta se rehace: las sesiones abiertas con la contraseña anterior dejan de valer.
+        await sql.query("delete from accounts where patient_id = $1 or document = $2", [row.patient_id, document]);
+        await sql.query("insert into accounts (patient_id, document, password_hash) values ($1, $2, $3)", [row.patient_id, document, await hashPassword(input.password)]);
+        await sql.query("delete from invites where patient_id = $1", [row.patient_id]);
+        return startSession(sql, row.patient_id);
+      });
+      if (!token) {
+        attempts.fail(req, document);
+        return fail(res, 400, "El código no coincide o ya venció. Pide uno nuevo.");
       }
       res.json({ token });
     }),
