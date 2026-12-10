@@ -1,6 +1,6 @@
 [package]
 name = "nuhealth"
-version = "0.27.1"
+version = "0.27.2"
 description = "NuHealth: gestión de clínicas sin conexión"
 edition = "2021"
 

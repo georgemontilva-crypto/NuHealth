@@ -88,7 +88,7 @@ export const plansRouter = router({
         const totalMinor = state.monthlyPriceMinor * input.months;
         const [created] = await tx.insert(charges).values({ patientId: input.patientId, currency: config.base, totalMinor, notes: "", createdBy: ctx.user.id }).returning({ id: charges.id, number: charges.number });
         if (!created) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "No se pudo crear el cobro." });
-        await tx.insert(chargeItems).values({ chargeId: created.id, description: `Plan ${state.planName} · mensualidad`, quantity: input.months, unitPriceMinor: state.monthlyPriceMinor, totalMinor, position: 0 });
+        await tx.insert(chargeItems).values({ chargeId: created.id, description: `${/^plan\b/i.test(state.planName) ? "" : "Plan "}${state.planName} · mensualidad`, quantity: input.months, unitPriceMinor: state.monthlyPriceMinor, totalMinor, position: 0 });
         await tx.insert(membershipPayments).values({ membershipId: state.id, chargeId: created.id, months: input.months, createdBy: ctx.user.id });
         // El plan cuenta desde el primer cobro; si estaba vencido, lo pagado se sigue sumando a la antigüedad.
         const [row] = await tx.select({ startedOn: memberships.startedOn }).from(memberships).where(eq(memberships.id, state.id)).limit(1);
